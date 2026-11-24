@@ -40,8 +40,10 @@ precision_landing:
 disease_detection:
   enabled: false
   # Standard deployed model, relative to the repo root (drone runs from there).
-  model_path: "ai_disease_detection/models/cropguard_int8.onnx"
-  confidence_threshold: 0.7
+  # India v2: 59 crops / 387 diseases (AgriSmart-AI), matches
+  # ai_disease_detection/models/labels.txt.
+  model_path: "ai_disease_detection/models/india_v1.onnx"
+  confidence_threshold: 0.6
   inference_interval_s: 2.0
 api:
   host: 0.0.0.0

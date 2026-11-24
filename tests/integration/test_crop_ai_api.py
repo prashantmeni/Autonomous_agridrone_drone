@@ -118,7 +118,16 @@ def test_analyze_rejects_undecodable_upload(client):
     assert body["confidence_level"] == "NONE"
 
 
-def test_analyze_without_model_is_503_not_500(client):
+def test_analyze_without_model_is_503_not_500(client, monkeypatch, tmp_path):
+    # Point model_path to a non-existent file so the "no model loaded"
+    # code path is exercised independently of any production model file
+    # that may happen to be present in the repository.
+    non_existent = tmp_path / "nonexistent_model.onnx"
+    monkeypatch.setattr(
+        client.app.state.drone_app.cfg.disease_detection,
+        "model_path",
+        str(non_existent),
+    )
     r = client.post("/api/disease/analyze",
                     files={"file": ("leaf.jpg", jpeg_bytes(1), "image/jpeg")})
     assert r.status_code == 503
@@ -138,3 +147,61 @@ def test_no_disease_endpoint_references_removed_modules(client):
     src = Path(server_mod.__file__).read_text(encoding="utf-8")
     for banned in ("plant_disease", "model_activation"):
         assert banned not in src, banned
+
+
+# ------------------------------------------------------- live tiled scanning
+def _fake_camera_services():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        start=lambda: None,
+        camera=SimpleNamespace(frame=lambda: np.zeros((480, 640, 3), np.uint8)),
+    )
+
+
+def test_camera_analysis_requests_tiled_scan(client, monkeypatch):
+    """The Live overlay needs per-tile boxes, so camera frames are tiled."""
+    import drone.perception.crop_ai as crop_ai
+
+    calls = {}
+
+    def fake_analyze(frame, *args, **kwargs):
+        calls.update(kwargs)
+        return {
+            "status": "OK", "reliable": True, "confidence": 0.9,
+            "crop": "corn", "disease": "Corn_(maize)___healthy",
+            "healthy": True, "tiles": [], "tile_count": 0,
+        }
+
+    monkeypatch.setattr(crop_ai, "analyze", fake_analyze)
+    app = client.app.state.drone_app
+    monkeypatch.setattr(app, "_services", _fake_camera_services(), raising=False)
+
+    r = client.post("/api/disease/analyze", data={"mark": "false"})
+
+    assert r.status_code == 200
+    assert calls.get("tiled") is True
+    assert calls.get("source") == "camera"
+
+
+def test_analysis_body_can_disable_tiling(client, monkeypatch):
+    """An explicit `tiled` in the JSON body wins over the camera default."""
+    import drone.perception.crop_ai as crop_ai
+
+    calls = {}
+
+    def fake_analyze(frame, *args, **kwargs):
+        calls.update(kwargs)
+        return {"status": "OK", "reliable": True, "confidence": 0.9,
+                "crop": "corn", "disease": "Corn_(maize)___healthy",
+                "healthy": True, "tiles": [], "tile_count": 0}
+
+    monkeypatch.setattr(crop_ai, "analyze", fake_analyze)
+    app = client.app.state.drone_app
+    monkeypatch.setattr(app, "_services", _fake_camera_services(), raising=False)
+
+    r = client.post("/api/disease/analyze", data={"tiled": "false"})
+
+    assert r.status_code == 200
+    assert calls.get("tiled") is False
+

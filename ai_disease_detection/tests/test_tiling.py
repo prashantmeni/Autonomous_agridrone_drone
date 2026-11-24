@@ -135,6 +135,8 @@ def test_run_inference_tiled_reports_best_tile_and_grid():
     best = tiles[0]  # the bright top-left tile wins
     assert best["confidence"] > tiles[1]["confidence"]
     assert best["x"] == 0 and best["y"] == 0
+    # The dashboard colours each box from this flag, so it must be present.
+    assert all(isinstance(t["healthy"], bool) for t in tiles)
     assert result.total_ms >= result.inference_ms >= 0.0
 
 

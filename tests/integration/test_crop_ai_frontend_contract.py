@@ -37,13 +37,16 @@ ACCESS = re.compile(
 
 @pytest.fixture(scope="module")
 def synthetic_model(tmp_path_factory) -> Path:
+    # Must match the deployed label count (India v1: 387), or the engine's
+    # strict label-count check rejects the graph before inference.
+    n = len(crop_ai.load_labels()) or 387
     path = tmp_path_factory.mktemp("models") / "contract.onnx"
     inp = helper.make_tensor_value_info(
         "input", TensorProto.FLOAT, [1, 3, 224, 224])
-    out = helper.make_tensor_value_info("output", TensorProto.FLOAT, [1, 38])
-    scores = np.full(38, 0.002, dtype=np.float32)
+    out = helper.make_tensor_value_info("output", TensorProto.FLOAT, [1, n])
+    scores = np.full(n, 0.002, dtype=np.float32)
     scores[0] = 0.93
-    const = helper.make_tensor("w", TensorProto.FLOAT, [38], scores.tolist())
+    const = helper.make_tensor("w", TensorProto.FLOAT, [n], scores.tolist())
     node = helper.make_node("Identity", ["w"], ["output"], name="const_out")
     graph = helper.make_graph([node], "c", [inp], [out], [const])
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])

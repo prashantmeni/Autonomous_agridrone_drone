@@ -4,29 +4,35 @@ Offline, Raspberry-Pi-compatible plant disease classification. Runs on the Pi as
 a companion to Pixhawk/PX4. **This module has no flight-control authority.**
 
 > **Software framework: implemented and tested.**
-> **Real disease inference: NOT VERIFIED** — the reference repository contains
-> no trained model weights, so no real classification has been performed.
-> Any output from the `mock` backend is synthetic and proves nothing about
-> recognition accuracy.
+> **Real disease inference: VERIFIED** with the India v1 model from
+> [AgriSmart-AI](https://github.com/Vatsal2008/AgriSmart-AI) — 59 crops,
+> 387 crop-disease classes, including Karnataka staples (ragi/finger millet,
+> coffee, banana, coconut, sugarcane, paddy, chilli, turmeric, groundnut).
+> A diseased banana leaf is classified as `Banana___Sigatoka leaf spot` at
+> 0.679 on both the PC and the Pi.
 
 ---
 
 ## Model status
 
-**Put your trained model here:**
+**Deployed model:**
 
 ```
-ai_disease_detection/models/disease_model.onnx
+ai_disease_detection/models/india_v1.onnx     # 57 MB, 4-bit weight-only
+ai_disease_detection/models/labels.txt        # 387 labels, Crop___Disease
 ```
 
-Until then, running real inference fails with an explicit message:
+India v1 (12 Sep 2026, 224 px) is a DINOv2 ViT-B/14 classifier from the
+AgriSmart-AI repository. Upstream scores: clean macro-F1 0.906, crop-given
+macro-F1 0.926, field macro-F1 0.744. The repo recommends v1 over v2 (336 px):
+v1 scores the same and is 2.6x faster.
 
-```
-Model file not found: models/disease_model.onnx
+The model file uses ONNX external data, so the `.onnx` and its `.data`
+companion must be kept together.
 
-The reference repository does not contain trained model weights.
-Please provide a converted ONNX model before running real inference.
-```
+> **A Raspberry Pi needs a different build of the same model** — see
+> [Raspberry Pi performance](#raspberry-pi-performance) below. The shipped
+> 4-bit model is fast on a laptop but hits a slow kernel on ARM64.
 
 The module will **not** fabricate weights, and `mock` is never used in the real
 inference path.
@@ -49,6 +55,11 @@ python scripts/live_inference.py --camera 0
 ---
 
 ## What was verified from the reference repository
+
+> The architecture below was the original reference for this module. The model
+> actually deployed is the India v1 model from AgriSmart-AI (see
+> [Model status](#model-status)); it was chosen because the reference
+> repository ships no weights at all.
 
 Read directly from
 [isupercoder401/Agricultural-Drone-For-Crop-Monitoring-and-Early-Disease-Detection](https://github.com/isupercoder401/Agricultural-Drone-For-Crop-Monitoring-and-Early-Disease-Detection):
@@ -225,12 +236,38 @@ A weak prediction is reported honestly rather than forced:
   "class_name": "Unknown",
   "confidence": 0.43,
   "reason": "below_confidence_threshold",
-  "reliable": false
+  "reliable": false,
+  "top_label": "Tomato___Late blight"
 }
 ```
 
+`top_label` names the class the model actually leaned toward, so the UI can
+say *"not confident enough (best match Tomato Late blight at 43%)"* instead of
+a bare "Unknown". The frame itself was fine in this case — only the score was
+low — so the message must not blame the photo or advise fixing the lighting.
+
 `latitude`/`longitude`/`altitude` are reserved for a future telemetry bridge and
 always `null`. This module has no MAVLink code.
+
+### Preprocessing: resize vs centre-crop
+
+The upstream web app (`offline/web/app.js:185`) resizes the **short side** to
+`size / 0.9` and then **centre-crops** `size` (`crop_pct = 0.9`). We resize
+straight to `224x224` instead, squashing the aspect ratio. This is deliberate:
+
+| | upstream centre-crop | our direct resize |
+|---|---|---|
+| `corn_common_rust_1.jpg` (432x309) | cut the leaf out → `Banana / Insect pest damage` (0.20) | keeps it → `Corn Maize / Gray leaf spot` (0.67) |
+| `banana_streak.jpg` | correct, 0.84 | correct, 0.68 |
+| `potato_early_blight_1.jpg` | correct, 0.83 | correct, 0.79 |
+| `tomato_healthy_1.jpg` | correct, 0.91 | correct, 0.87 |
+| `tomato_late_blight_1.jpg` | correct, 0.42 | correct, 0.47 |
+| 224x224 **tile** in a tiled scan | loses a 12% border on every side | keeps every pixel |
+
+A centre crop throws away the edges of a wide frame, and a tiled scan feeds
+square 224x224 tiles where a crop only removes signal. Both cases make the
+direct resize the better choice here, so **do not "fix" this to match
+upstream** without re-running the table above.
 
 ---
 
@@ -258,6 +295,99 @@ CSI camera support needs one extra package:
 ```bash
 sudo apt install -y python3-picamera2
 ```
+
+---
+
+## Raspberry Pi performance
+
+Measured on a **Raspberry Pi 4 Model B Rev 1.5** (4 cores, 905 MB RAM,
+Debian 13, Python 3.13, onnxruntime 1.32.0) with `india_v1.onnx`.
+
+### The problem: `MatMulNBits` has no fast ARM64 path
+
+AgriSmart ships the model with its transformer weights quantised to 4 bits and
+stored as ONNX `MatMulNBits` nodes. That is a good trade on x86 — 212 ms per
+inference on the PC — but onnxruntime does not accelerate that op on ARM64.
+Profiling the Pi shows the op is **89% of the entire runtime**:
+
+```
+MatMulNBits   6490 ms  (89.0%)  n=48      <- the transformer linears
+MatMul         203 ms  ( 2.8%)  n=48
+BiasGelu       189 ms  ( 2.6%)  n=24
+...
+```
+
+It is worst for the transformer's second MLP layer (K=3072, N=768), where the
+4-bit kernel needs **179 ms** for a GEMM that takes **41 ms** in plain fp32.
+
+Session options do not help — `ORT_ENABLE_ALL`, extra threads, and a
+pre-optimised model file all land within noise of the default, and batching
+tiles is slightly *worse* per tile than running them one at a time.
+
+### The fix: same numbers, different kernel
+
+`MatMulNBits` computes `A @ dequant(W).T`, where `dequant(W)` is the exact fp32
+matrix the kernel reconstructs from the 4-bit payload. Rewriting those nodes as
+a standard fp32 `MatMul` over that same matrix therefore changes **nothing**
+about the numbers — only about which kernel runs them.
+
+`scripts/build_fast_model.py` does that rewrite. It never reimplements the
+4-bit packing: it asks onnxruntime to dequantize by feeding an identity matrix
+as `A`, which makes `MatMulNBits` return exactly `dequant(W).T`.
+
+```bash
+cd ~/agridrone
+python ai_disease_detection/scripts/build_fast_model.py \
+  --src ai_disease_detection/models/india_v1.onnx \
+  --dst ai_disease_detection/models/india_v1_fast.onnx \
+  --convert fc2
+```
+
+`--convert fc2` rewrites only the slow shape and keeps the model at 153 MB.
+`--convert all` rewrites every node for the fastest result at 326 MB — more
+than a third of the Pi's RAM, which is why it is not the default.
+
+Measured on the Pi, same input, same predictions:
+
+| Build | Weights | Inference | vs original |
+|---|---|---|---|
+| `india_v1.onnx` (all 4-bit) | 57 MB | 3574 ms | — |
+| `india_v1_fast.onnx` (`--convert fc2`) | 153 MB | **1844 ms** | **1.94x faster** |
+| full fp32 (`--convert all`) | 326 MB | 1576 ms | 2.27x faster |
+
+Maximum logit difference between the original and the rebuilt model: **9e-06**
+(float32 rounding in a different summation order). Class predictions and
+confidences are unchanged:
+
+```
+Banana___Healthy              0.93   (both builds)
+Banana___Sigatoka leaf spot   0.679  (both builds)
+```
+
+`scripts/install_pi.sh` runs this build automatically after deploying.
+
+### Session reuse
+
+Opening an ONNX session costs ~0.5 s on the Pi and pulls the whole model
+through the page cache. The backend used to build a fresh session per request,
+so every scan paid that cost again. The session is now cached and reused
+(`crop_ai.get_engine`); the key carries the model's size and mtime, so a model
+re-uploaded under the same filename cannot serve stale weights.
+
+End-to-end against `POST /api/disease/analyze` on the Pi:
+
+| | before | after |
+|---|---|---|
+| single shot (wall) | 4230 ms | **1970 ms** |
+| `GET /api/disease/model` | 930 ms | **60 ms** |
+
+### Remaining cost
+
+A tiled scan classifies every tile, so a wide frame still costs
+`tiles x 1.87 s` — about 38 s for the 20 tiles of a large photo. Batching does
+not help: per-tile time is flat from batch 1 to batch 6, because the GEMMs
+already saturate all four cores. Reduce the work with `tiled.tile_size` /
+`tiled.stride` in `config.yaml`, or scan on the PC (212 ms per tile).
 
 ---
 
@@ -297,11 +427,10 @@ RAM and CPU:
 top -p $(pgrep -f image_inference.py)
 ```
 
-**No performance claim is made here.** EfficientNetB7 at 224×224 is a heavy
-graph (~66M parameters); real-time on a Pi 4 is unlikely without quantisation.
-If it is too slow, the interface accepts a lighter TFLite or ONNX model with no
-code change. An int8-quantised MobileNetV3 or EfficientNet-lite trained on the
-same 38 classes is the practical path. **Measure before deciding.**
+**Performance figures live in [Raspberry Pi performance](#raspberry-pi-performance)**:
+212 ms per inference on the PC, 1844 ms on a Pi 4 with the `--convert fc2`
+model build. The benchmark snippet above still works for measuring whatever
+model is configured.
 
 ---
 
@@ -309,14 +438,14 @@ same 38 classes is the practical path. **Measure before deciding.**
 
 | Symptom | Cause / fix |
 |---|---|
-| `Model file not found` | Place the model at `models/disease_model.onnx` |
-| `onnxruntime could not load` | Wrong conversion. Confirm the target is **PX4 FMU v2.x**-style Keras export, not a quantised or dynamic-shape variant |
-| `label count mismatch` | `labels.txt` rows must equal the model's output classes (38) |
+| `Model file not found` | Place the model at `models/india_v1.onnx` |
+| `onnxruntime could not load` | Wrong conversion. Confirm the model is the AgriSmart-AI ONNX export, and that its `.data` companion file sits next to it |
+| `label count mismatch` | `labels.txt` rows must equal the model's output classes (387 for the India model) |
 | `expected a 3D or 4D input tensor` | Export expects NHWC or 3-D input; adjust `_inspect_input` |
 | `could not open camera device 0` | Check `/dev/video*`; try `--camera 1` |
 | `picamera2 is not installed` | `sudo apt install python3-picamera2` |
 | `Unknown` on every image | Threshold too high for the model, or preprocessing mismatch — check `config.yaml` `preprocessing.type` |
-| Latency very high | Expected for EfficientNetB7 float32; quantise or use a smaller model |
+| Latency very high | On a Pi, use the `--convert fc2` model build (see [Raspberry Pi performance](#raspberry-pi-performance)); the 4-bit `MatMulNBits` kernel is slow on ARM64 |
 
 Debug a model graph:
 
@@ -338,9 +467,9 @@ print('output', o.name, o.shape, o.type)
 python -m pytest tests/ -q
 ```
 
-Covers preprocessing (RGB, resize, normalisation), labels (38 verified against
-the reference), results (thresholding, healthy flag, JSON), and engines
-(mock, missing model, invalid model, camera fallback).
+Covers preprocessing (RGB, resize, normalisation), labels (387 verified
+against the India model), results (thresholding, healthy flag, JSON), and
+engines (mock, missing model, invalid model, camera fallback).
 
 Tests use `MockInferenceEngine` and pass with **no model file present**. They
 prove plumbing only — **not** disease recognition.

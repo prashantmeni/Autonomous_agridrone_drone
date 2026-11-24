@@ -28,7 +28,10 @@ from onnx import TensorProto, helper  # noqa: E402
 
 from drone.perception import crop_ai  # noqa: E402
 
-NUM_CLASSES = 38
+# The deployed model is AgriSmart-AI's India v1: 59 crops, 387 crop-disease
+# classes. The synthetic graph must have the same width as labels.txt, or the
+# engine's strict label-count check rejects it before inference.
+NUM_CLASSES = len(crop_ai.load_labels()) or 387
 # One strong class (index 0), the rest near zero: a peaked softmax-like output.
 SCORES = np.full(NUM_CLASSES, 0.002, dtype=np.float32)
 SCORES[0] = 0.93
@@ -36,7 +39,7 @@ SCORES[0] = 0.93
 
 @pytest.fixture(scope="module")
 def synthetic_model(tmp_path_factory) -> Path:
-    """A valid (1,3,224,224) -> (1,38) ONNX graph with constant output."""
+    """A valid (1,3,224,224) -> (1,N) ONNX graph with constant output."""
     path = tmp_path_factory.mktemp("models") / "synthetic.onnx"
     inp = helper.make_tensor_value_info(
         "input", TensorProto.FLOAT, [1, 3, 224, 224])
@@ -159,6 +162,30 @@ def test_band_is_none_below_store_threshold(synthetic_model):
     out = crop_ai.analyze(textured(8), str(synthetic_model), 0.99)
     assert out["confidence_level"] == "NONE"
     assert out["success"] is False
+
+
+def test_low_confidence_message_does_not_blame_the_photo(synthetic_model):
+    """A below-threshold score is a model-confidence problem, not a bad image.
+
+    The frame passed the quality gate, so the generic "Image cannot be used for
+    disease detection" fallback would be wrong and would send the operator off
+    to fix the lighting instead of framing the leaf.
+    """
+    out = crop_ai.analyze(textured(8), str(synthetic_model), 0.99)
+    assert out["status"] == "below_confidence_threshold"
+    msg = out["message"].lower()
+    assert "cannot be used" not in msg
+    assert "confident" in msg
+    # The closest candidate is surfaced so the UI can name it.
+    assert out["top_label"]
+    assert "___" not in out["message"]
+    assert "capture a clearer" not in out["suggestion"].lower()
+
+
+def test_pretty_label_splits_the_crop_disease_separator():
+    assert crop_ai._pretty_label("Tomato___Late blight") == "Tomato Late blight"
+    assert crop_ai._pretty_label("Banana___Sigatoka leaf spot") == "Banana Sigatoka leaf spot"
+    assert crop_ai._pretty_label(None) == ""
 
 
 def test_error_code_and_marked_always_present(synthetic_model):

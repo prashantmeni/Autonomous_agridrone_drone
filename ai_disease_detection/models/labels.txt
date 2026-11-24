@@ -1,38 +1,387 @@
-Apple___Apple_scab
-Apple___Black_rot
-Apple___Cedar_apple_rust
-Apple___healthy
-Blueberry___healthy
-Cherry_(including_sour)___Powdery_mildew
-Cherry_(including_sour)___healthy
-Corn_(maize)___Cercospora_leaf_spot_Gray_leaf_spot
-Corn_(maize)___Common_rust
-Corn_(maize)___Northern_Leaf_Blight
-Corn_(maize)___healthy
-Grape___Black_rot
-Grape___Esca_(Black_Measles)
-Grape___Leaf_blight_(Isariopsis_Leaf_Spot)
-Grape___healthy
-Orange___Haunglongbing_(Citrus_greening)
-Peach___Bacterial_spot
-Peach___healthy
-Pepper,_bell___Bacterial_spot
-Pepper,_bell___healthy
-Potato___Early_blight
-Potato___Late_blight
-Potato___healthy
-Raspberry___healthy
-Soybean___healthy
-Squash___Powdery_mildew
-Strawberry___Leaf_scorch
-Strawberry___healthy
-Tomato___Bacterial_spot
-Tomato___Early_blight
-Tomato___Late_blight
-Tomato___Leaf_Mold
-Tomato___Septoria_leaf_spot
-Tomato___Spider_mites_Two-spotted_spider_mite
-Tomato___Target_Spot
-Tomato___Tomato_Yellow_Leaf_Curl_Virus
-Tomato___Tomato_mosaic_virus
-Tomato___healthy
+Apple___Alternaria leaf blotch
+Apple___Apple scab
+Apple___Black rot
+Apple___Cedar apple rust
+Apple___Healthy
+Apple___Mosaic virus
+Ash Gourd___Aphid (pest)
+Ash Gourd___Downy mildew
+Ash Gourd___Healthy
+Ash Gourd___Leaf curl virus
+Banana___Anthracnose
+Banana___Aphid (pest)
+Banana___Bacterial soft rot
+Banana___Bract mosaic virus
+Banana___Bunchy top virus
+Banana___Cigar end rot
+Banana___Cordana leaf spot
+Banana___Fruit scarring beetle (pest)
+Banana___Healthy
+Banana___Insect pest damage
+Banana___Moko (bacterial wilt)
+Banana___Panama disease (fusarium wilt)
+Banana___Pestalotiopsis leaf spot
+Banana___Potassium deficiency
+Banana___Pseudostem weevil (pest)
+Banana___Sigatoka leaf spot
+Bean___Anthracnose
+Bean___Blight
+Bean___Halo blight
+Bean___Healthy
+Bean___Mosaic virus
+Bean___Rust
+Bell Pepper___Bacterial spot
+Bell Pepper___Blossom end rot
+Bell Pepper___Healthy
+Betel___Bacterial leaf disease
+Betel___Dried leaf
+Betel___Fungal brown spot
+Betel___Healthy
+Betel___Leaf rot
+Betel___Leaf spot
+Bitter Gourd___Downy mildew
+Bitter Gourd___Fusarium wilt
+Bitter Gourd___Healthy
+Bitter Gourd___Mosaic virus
+Black Gram___Anthracnose
+Black Gram___Cercospora leaf spot
+Black Gram___Healthy
+Black Gram___Insect pest damage
+Black Gram___Leaf crinkle virus
+Black Gram___Powdery mildew
+Black Gram___Yellow mosaic virus
+Blueberry___Healthy
+Bottle Gourd___Alternaria leaf blight
+Bottle Gourd___Anthracnose
+Bottle Gourd___Downy mildew
+Bottle Gourd___Healthy
+Bottle Gourd___Mosaic virus
+Brinjal Eggplant___Begomovirus leaf curl
+Brinjal Eggplant___Cercospora leaf spot
+Brinjal Eggplant___Fruit cracking
+Brinjal Eggplant___Fruit rot
+Brinjal Eggplant___Healthy
+Brinjal Eggplant___Insect pest damage
+Brinjal Eggplant___Mosaic virus
+Brinjal Eggplant___Phomopsis blight
+Brinjal Eggplant___Shoot and fruit borer (pest)
+Brinjal Eggplant___White mold
+Brinjal Eggplant___Wilt
+Cabbage___Alternaria leaf spot
+Cabbage___Black rot
+Cabbage___Downy mildew
+Cabbage___Healthy
+Cashew___Anthracnose
+Cashew___Gummosis
+Cashew___Healthy
+Cashew___Leaf miner (pest)
+Cashew___Red rust (algal)
+Cauliflower___Alternaria leaf spot
+Cauliflower___Bacterial soft rot
+Cauliflower___Black rot
+Cauliflower___Downy mildew
+Cauliflower___Healthy
+Cauliflower___Insect pest damage
+Cherry___Healthy
+Cherry___Leaf spot
+Cherry___Powdery mildew
+Chilli___Cercospora leaf spot
+Chilli___Healthy
+Chilli___Mites and thrips (pest)
+Chilli___Nutrient deficiency
+Chilli___Powdery mildew
+Citrus Orange___Black spot
+Citrus Orange___Citrus canker
+Citrus Orange___Citrus greening (HLB)
+Citrus Orange___Dieback
+Citrus Orange___Greasy spot
+Citrus Orange___Healthy
+Citrus Orange___Leaf miner (pest)
+Citrus Orange___Mealybug (pest)
+Citrus Orange___Mite damage
+Citrus Orange___Nutrient deficiency
+Citrus Orange___Powdery mildew
+Citrus Orange___Scale insect (pest)
+Citrus Orange___Shot hole
+Citrus Orange___Spiny whitefly (pest)
+Coconut___Bud root dropping
+Coconut___Bud rot
+Coconut___Grey leaf spot
+Coconut___Leaf rot
+Coconut___Stem bleeding
+Coffee___Cercospora leaf spot
+Coffee___Healthy
+Coffee___Leaf miner (pest)
+Coffee___Leaf rust
+Coffee___Phoma leaf spot
+Corn Maize___Common rust
+Corn Maize___Common smut
+Corn Maize___Curvularia leaf spot
+Corn Maize___Fall armyworm (pest)
+Corn Maize___Grasshopper (pest)
+Corn Maize___Gray leaf spot
+Corn Maize___Healthy
+Corn Maize___Leaf beetle (pest)
+Corn Maize___Northern leaf blight
+Cotton___Alternaria leaf spot
+Cotton___Bacterial blight
+Cotton___Fusarium wilt
+Cotton___Healthy
+Cotton___Herbicide damage
+Cotton___Leaf curl virus
+Cotton___Leaf reddening
+Cotton___Leaf variegation
+Cotton___Leafhopper / jassid (pest)
+Cotton___Verticillium wilt
+Cowpea___Bacterial wilt
+Cowpea___Healthy
+Cowpea___Mosaic virus
+Cowpea___Septoria leaf spot
+Cucumber___Angular leaf spot
+Cucumber___Anthracnose
+Cucumber___Bacterial wilt
+Cucumber___Belly rot (fruit)
+Cucumber___Downy mildew
+Cucumber___Gummy stem blight
+Cucumber___Healthy
+Cucumber___Powdery mildew
+Cucumber___Pythium fruit rot
+Custard Apple___Anthracnose
+Custard Apple___Black canker
+Custard Apple___Diplodia fruit rot
+Custard Apple___Fruit spot
+Custard Apple___Leaf spot
+Custard Apple___Mealybug (pest)
+Finger Millet Ragi___Downy mildew
+Finger Millet Ragi___Healthy
+Finger Millet Ragi___Mottle streak virus
+Finger Millet Ragi___Smut
+Finger Millet Ragi___Wilt
+Garlic___Healthy
+Garlic___Leaf blight
+Garlic___Rust
+Ginger___Healthy
+Ginger___Leaf spot
+Ginger___Sheath blight
+Grape___Bacterial leaf spot
+Grape___Black rot
+Grape___Downy mildew
+Grape___Esca (black measles)
+Grape___Healthy
+Grape___Isariopsis leaf spot
+Grape___Leafroll virus
+Grape___Powdery mildew
+Groundnut___Alternaria leaf spot
+Groundnut___Healthy
+Groundnut___Nutrient deficiency
+Groundnut___Rosette virus
+Groundnut___Rust
+Groundnut___Tikka leaf spot
+Guava___Anthracnose
+Guava___Canker
+Guava___Dot (algal spot)
+Guava___Fruit mummification
+Guava___Healthy
+Guava___Phytophthora fruit rot
+Guava___Red rust
+Guava___Scab
+Guava___Styler end rot
+Jamun___Bacterial spot
+Jamun___Brown blight
+Jamun___Dry leaf
+Jamun___Healthy
+Jamun___Powdery mildew
+Jamun___Sooty mould
+Jute___Dieback
+Jute___Healthy
+Jute___Mosaic virus
+Jute___Pest-holed leaf
+Jute___Stem rot
+Lemon___Anthracnose
+Lemon___Bacterial blight
+Lemon___Citrus canker
+Lemon___Dry leaf
+Lemon___Healthy
+Lemon___Leaf curl virus
+Lemon___Nutrient deficiency
+Lemon___Sooty mould
+Lemon___Spider mites (pest)
+Lentil___Ascochyta blight
+Lentil___Healthy
+Lentil___Powdery mildew
+Lentil___Rust
+Malabar Spinach___Anthracnose leaf spot
+Malabar Spinach___Healthy
+Malabar Spinach___Mite damage
+Mango___Anthracnose
+Mango___Bacterial canker
+Mango___Cutting weevil (pest)
+Mango___Die back
+Mango___Gall midge (pest)
+Mango___Healthy
+Mango___Powdery mildew
+Mango___Sooty mould
+Moringa___Bacterial leaf spot
+Moringa___Cercospora leaf spot
+Moringa___Healthy
+Moringa___Yellowing leaf
+Okra___Alternaria leaf spot
+Okra___Cercospora leaf spot
+Okra___Downy mildew
+Okra___Healthy
+Okra___Leaf curl virus
+Okra___Phyllosticta leaf spot
+Okra___Yellow vein mosaic virus
+Onion___Botrytis leaf blight
+Onion___Caterpillar (pest)
+Onion___Downy mildew
+Onion___Fusarium basal rot
+Onion___Healthy
+Onion___Iris yellow spot virus
+Onion___Purple blotch
+Onion___Rust
+Onion___Stemphylium / Colletotrichum blight
+Onion___Xanthomonas leaf blight
+Papaya___Anthracnose
+Papaya___Bacterial spot
+Papaya___Healthy
+Papaya___Leaf curl virus
+Papaya___Mealybug (pest)
+Papaya___Mite damage
+Papaya___Mosaic virus
+Papaya___Ring spot virus
+Peach___Bacterial spot
+Peach___Brown rot
+Peach___Healthy
+Peach___Leaf curl
+Peach___Scab
+Pomegranate___Alternaria fruit spot
+Pomegranate___Anthracnose
+Pomegranate___Bacterial blight (oily spot)
+Pomegranate___Cercospora fruit spot
+Pomegranate___Fruit borer (pest)
+Pomegranate___Healthy
+Pomegranate___Sunburn
+Potato___Early blight
+Potato___Healthy
+Potato___Insect pest damage
+Potato___Late blight
+Potato___Virus disease
+Pumpkin___Bacterial leaf spot
+Pumpkin___Downy mildew
+Pumpkin___Healthy
+Pumpkin___Mosaic virus
+Pumpkin___Powdery mildew
+Radish___Black leaf spot
+Radish___Downy mildew
+Radish___Flea beetle (pest)
+Radish___Healthy
+Radish___Mosaic virus
+Raspberry___Healthy
+Rice___Bacterial leaf blight
+Rice___Bacterial leaf streak
+Rice___Bacterial panicle blight
+Rice___Blast
+Rice___Brown spot
+Rice___Dead heart (stem borer)
+Rice___Downy mildew
+Rice___Healthy
+Rice___Hispa (pest)
+Rice___Leaf folder (pest)
+Rice___Leaf scald
+Rice___Sheath blight
+Rice___Tungro
+Soybean___Bacterial blight
+Soybean___Downy mildew
+Soybean___Dry leaf
+Soybean___Frogeye leaf spot
+Soybean___Healthy
+Soybean___Mosaic virus
+Soybean___Rust
+Soybean___Semilooper caterpillar (pest)
+Soybean___Septoria brown spot
+Soybean___Vein necrosis
+Spinach___Anthracnose
+Spinach___Bacterial spot
+Spinach___Downy mildew
+Spinach___Healthy
+Spinach___Insect pest damage
+Squash___Healthy
+Squash___Powdery mildew
+Strawberry___Anthracnose
+Strawberry___Healthy
+Strawberry___Leaf scorch
+Sugarcane___Banded chlorosis
+Sugarcane___Brown spot
+Sugarcane___Dried leaf
+Sugarcane___Grassy shoot
+Sugarcane___Healthy
+Sugarcane___Mosaic virus
+Sugarcane___Pokkah boeng
+Sugarcane___Red rot
+Sugarcane___Rust
+Sugarcane___Sett rot
+Sugarcane___Smut
+Sugarcane___Yellow leaf disease
+Sunflower___Downy mildew
+Sunflower___Gray mold
+Sunflower___Healthy
+Sunflower___Leaf scars
+Tea___Algal leaf spot
+Tea___Blister blight
+Tea___Brown blight
+Tea___Gray blight
+Tea___Green mirid bug (pest)
+Tea___Healthy
+Tea___Red leaf spot
+Tea___Red rust (algal)
+Tea___Red spider mite (pest)
+Tea___Tea mosquito bug (helopeltis)
+Tobacco___Brown spot
+Tobacco___Healthy
+Tobacco___Mosaic virus
+Tomato___Bacterial spot
+Tomato___Blossom end rot
+Tomato___Early blight
+Tomato___Fruit borer (pest)
+Tomato___Healthy
+Tomato___Late blight
+Tomato___Leaf miner (pest)
+Tomato___Leaf mold
+Tomato___Magnesium deficiency
+Tomato___Mosaic virus
+Tomato___Nitrogen deficiency
+Tomato___Potassium deficiency
+Tomato___Septoria leaf spot
+Tomato___Spider mites (pest)
+Tomato___Spotted wilt virus
+Tomato___Sunscald
+Tomato___Target spot
+Tomato___Yellow leaf curl virus
+Turmeric___Aphid (pest)
+Turmeric___Dry leaf
+Turmeric___Healthy
+Turmeric___Healthy rhizome
+Turmeric___Leaf blotch
+Turmeric___Leaf spot
+Turmeric___Rhizome rot
+Watermelon___Anthracnose
+Watermelon___Downy mildew
+Watermelon___Healthy
+Watermelon___Mosaic virus
+Wheat___Aphid (pest)
+Wheat___Bacterial leaf streak
+Wheat___Black (stem) rust
+Wheat___Blast
+Wheat___Brown (leaf) rust
+Wheat___Common root rot
+Wheat___Fusarium head blight
+Wheat___Healthy
+Wheat___Leaf blight
+Wheat___Mite (pest)
+Wheat___Powdery mildew
+Wheat___Septoria blotch
+Wheat___Smut
+Wheat___Stem fly (pest)
+Wheat___Tan spot
+Wheat___Yellow (stripe) rust

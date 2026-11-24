@@ -236,6 +236,18 @@ export interface LogEntry {
   data?: any;
 }
 
+export interface DiseaseTile {
+  class_name: string;
+  confidence: number;
+  reliable: boolean;
+  healthy?: boolean;
+  reason?: string | null;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface DiseaseAnalysis {
   status: string;
   crop?: string | null;
@@ -244,6 +256,11 @@ export interface DiseaseAnalysis {
   marked?: boolean;
   note?: string;
   detail?: string;
+  // Tiled scan (live overlay)
+  tiles?: DiseaseTile[];
+  tile_count?: number;
+  healthy?: boolean;
+  class_name?: string;
   // Production pipeline additions
   success?: boolean;
   error_code?: string;
@@ -252,6 +269,10 @@ export interface DiseaseAnalysis {
   confidence_level?: "HIGH" | "MEDIUM" | "LOW" | "NONE";
   reliable?: boolean;
   label?: string;
+  /** Closest class the model chose, set when the verdict is "Unknown" because
+   *  the score fell below the threshold. Raw model label, e.g.
+   *  "Tomato___Late blight". */
+  top_label?: string | null;
   source?: "camera" | "upload";
   mark_skipped_reason?: string;
   image_quality?: {

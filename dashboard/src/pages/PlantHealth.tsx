@@ -4,6 +4,15 @@ import { Detection, TelemetryData, DiseaseAnalysis } from "../types";
 import { Leaf, Scan, RefreshCw, MapPin, Tag, Database, Upload, Cpu, CheckCircle2, AlertTriangle } from "lucide-react";
 import { DiseaseModelStatus } from "../types";
 
+/** Model labels look like "Tomato___Late blight"; the underscores are a
+ *  separator, not part of the name the operator reads. */
+const prettyLabel = (name?: string | null) =>
+  (name || "")
+    .replace(/\(.*?\)/g, "")
+    .replace(/___+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
 interface PlantHealthProps {
   telemetry: TelemetryData;
   onMarkDetection?: (disease: string, confidence: number) => void;
@@ -269,10 +278,19 @@ export const PlantHealth: React.FC<PlantHealthProps> = ({ telemetry, onMarkDetec
           )}
 
           {analysis && !analysis.success && !poorFrame && (
-            <p className="muted-text">
-              {analysis.message || analysis.note || analysis.status}
-              {analysis.suggestion ? ` ${analysis.suggestion}` : ""}
-            </p>
+            <>
+              <p className="muted-text">
+                {analysis.message || analysis.note || analysis.status}
+                {analysis.suggestion ? ` ${analysis.suggestion}` : ""}
+              </p>
+              {analysis.top_label && (
+                <p className="muted-text mono" style={{ marginTop: 6, fontSize: 12 }}>
+                  Closest class: {prettyLabel(analysis.top_label)}
+                  {analysis.confidence != null &&
+                    ` · ${Math.round(analysis.confidence * 100)}% (below the reporting threshold)`}
+                </p>
+              )}
+            </>
           )}
           <div className="analysis-foot" style={{ flexDirection: "column", alignItems: "flex-start", gap: 3 }}>
             <span className={modelReady ? "ok" : ""}>

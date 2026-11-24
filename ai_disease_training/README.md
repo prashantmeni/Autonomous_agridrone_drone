@@ -30,7 +30,7 @@ deployed (step 6). Do not claim inference works before then.
 > hard-coded `divide_255`, so cropguard saw wrong-normalized input and scored
 > the same leaf at 0.195/Unknown). Via the live drone API
 > `POST /api/disease/analyze`: `Tomato___Bacterial_spot` @ 0.941, and
-> `GET /api/crop-ai/model` reports `cropguard_int8.onnx` / 38 labels / OK.
+> `GET /api/crop-ai/model` reports `cropguard.static-int8.onnx` / 38 labels / OK.
 > **In-flight monitor (2026-10-08):** when `disease_detection.enabled: true`,
 > `CropAIMonitor` (`src/drone/perception/crop_monitor.py`) classifies the live
 > camera frame every `inference_interval_s` (default 2 s), stores reliable
@@ -290,7 +290,7 @@ the Pi (23.8 MB), then make sure `ai_disease_detection/config.yaml` uses
 `imagenet` preprocessing (see the status block at the top of this file):
 
 ```bash
-curl -sL -o ~/agridrone/ai_disease_detection/models/cropguard_int8.onnx \
+curl -sL -o ~/agridrone/ai_disease_detection/models/cropguard.static-int8.onnx \
   "https://huggingface.co/AbhiCommits/cropguard-models/resolve/main/cropguard.static-int8.onnx"
 ```
 
@@ -337,7 +337,7 @@ kernel `6.18.50+rpt-rpi-v8`), onnxruntime 1.30.0.
 | Inference min / max | 94.8 / 106.2 ms |
 | Throughput | ≈ 10.4 FPS |
 
-`cropguard_int8.onnx` (static-int8 ResNet50, current default — expected to be
+`cropguard.static-int8.onnx` (static-int8 ResNet50, current default — expected to be
 slower per image but ~99.1% reported accuracy):
 
 | Metric | Value |

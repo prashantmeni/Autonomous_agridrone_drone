@@ -20,6 +20,21 @@ precision_landing:
   enabled: false
 disease_detection:
   enabled: true
+  # Raspberry Pi build of the same India v1 model. The shipped ONNX stores the
+  # transformer weights as 4-bit `MatMulNBits` nodes; onnxruntime has no fast
+  # ARM64 path for that op, and for the fc2 shape (K=3072, N=768) it costs
+  # 179 ms per node against 41 ms for the identical GEMM in fp32.
+  #
+  # india_v1_fast.onnx is the same model with those slow nodes rewritten as
+  # plain fp32 MatMul over the exact dequantised weights, so predictions are
+  # unchanged (max logit difference 9e-06) and the Pi runs ~1.9x faster:
+  # 3574 ms -> 1844 ms per inference, 153 MB of weights.
+  #
+  # Generate it after deploying the models directory:
+  #   python ai_disease_detection/scripts/build_fast_model.py \
+  #     --src ai_disease_detection/models/india_v1.onnx \
+  #     --dst ai_disease_detection/models/india_v1_fast.onnx --convert fc2
+  model_path: "ai_disease_detection/models/india_v1_fast.onnx"
 safety:
   minimum_battery_percent: 25
   gps_required: true

@@ -148,7 +148,15 @@ def run_inference_tiled(image, engine: InferenceEngine, cfg: Config,
     # 2. Scan every tile.
     results, boxes = tiling.scan(image, engine, cfg)
     if results:
-        best = max(results, key=lambda r: r.confidence)
+        # Prefer reliable diseased tiles over healthy/unknown ones.
+        # A single confident healthy tile must not override a real diseased tile.
+        reliable_diseased = [r for r in results if r.reliable and not r.healthy]
+        if reliable_diseased:
+            best = max(reliable_diseased, key=lambda r: r.confidence)
+        else:
+            # Fallback: highest confidence among remaining (healthy or unknown)
+            best = max(results, key=lambda r: r.confidence)
+
         best.source = source
         best.image_path = image_path
         best.preprocess_ms = round(sum(r.preprocess_ms for r in results), 3)
@@ -162,6 +170,7 @@ def run_inference_tiled(image, engine: InferenceEngine, cfg: Config,
                 "class_name": r.class_name,
                 "confidence": round(float(r.confidence), 4),
                 "reliable": r.reliable,
+                "healthy": bool(r.healthy),
                 "reason": r.reason,
                 "x": x,
                 "y": y,

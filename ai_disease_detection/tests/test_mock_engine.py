@@ -151,14 +151,14 @@ def test_onnx_engine_predict_before_load_raises(tmp_path):
 
 
 # --------------------------------------------------------------------- config
-def test_default_config_targets_224_and_38_classes():
+def test_default_config_targets_224_and_387_classes():
     cfg = load_config()
     assert cfg.preprocess.input_size == (224, 224)
-    assert cfg.inference.expected_classes == 38
+    assert cfg.inference.expected_classes == 387
     assert cfg.inference.backend == "onnx"
 
 
-def test_default_normalization_is_imagenet_for_cropguard():
+def test_default_normalization_is_imagenet_for_india_model():
     assert load_config().preprocess.type == "imagenet"
 
 
@@ -173,8 +173,9 @@ def test_divide_255_remains_a_supported_option():
 
 def test_model_path_points_at_expected_location():
     cfg = load_config()
-    assert cfg.model_file.name == "cropguard_int8.onnx"
+    assert cfg.model_file.name == "india_v1.onnx"
     assert cfg.model_file.parent.name == "models"
+    assert cfg.model_file.is_file()
 
 
 def test_labels_file_resolves():
@@ -188,14 +189,16 @@ def test_pipeline_runs_with_mock_engine():
 
     cfg = load_config()
     labels = load_labels(cfg.labels_file)
-    engine = MockInferenceEngine(
-        num_classes=38, scores=[0.05] * 37 + [0.95], labels=labels
-    )
+    healthy_idx = next(i for i, l in enumerate(labels) if l.endswith("___Healthy"))
+    n = len(labels)
+    scores = [0.001] * n
+    scores[healthy_idx] = 0.95
+    engine = MockInferenceEngine(num_classes=n, scores=scores, labels=labels)
     engine.load()
     frame = np.clip(np.random.default_rng(0).normal(120, 45, (480, 640, 3)),
                     0, 255).astype(np.uint8)
     result = run_inference(frame, engine, cfg, source="image")
-    assert result.class_name.endswith("healthy")
+    assert result.class_name.endswith("Healthy")
     assert result.healthy is True
     assert result.inference_ms >= 0.0
     assert result.total_ms >= result.inference_ms
@@ -210,16 +213,18 @@ def test_pipeline_labels_healthy_class_correctly():
     from ai_disease.pipeline import load_labels, run_inference
 
     labels = load_labels(load_config().labels_file)
-    assert labels[37] == "Tomato___healthy"
-    scores = [0.001] * 38
-    scores[37] = 0.962
+    n = len(labels)
+    healthy_idx = next(i for i, l in enumerate(labels) if l.endswith("___Healthy"))
+    scores = [0.001] * n
+    scores[healthy_idx] = 0.962
 
     cfg = load_config()
     cfg.inference.confidence_threshold = 0.70
-    engine = MockInferenceEngine(num_classes=38, scores=scores, labels=labels)
+    engine = MockInferenceEngine(num_classes=n, scores=scores, labels=labels)
     engine.load()
     result = run_inference(realistic_frame(1), engine, cfg)
-    assert result.class_name == "Tomato___healthy"
+    assert result.class_id == healthy_idx
+    assert result.class_name == labels[healthy_idx]
     assert result.healthy is True
 
 
@@ -228,18 +233,20 @@ def test_pipeline_uses_real_labels_for_disease_class():
     from ai_disease.pipeline import load_labels, run_inference
 
     labels = load_labels(load_config().labels_file)
-    scores = [0.001] * 38
-    scores[20] = 0.95   # Potato___Early_blight
-    assert labels[20] == "Potato___Early_blight"
+    n = len(labels)
+    target = "Banana___Sigatoka leaf spot"
+    idx = labels.index(target)
+    scores = [0.001] * n
+    scores[idx] = 0.95
 
     cfg = load_config()
-    engine = MockInferenceEngine(num_classes=38, scores=scores, labels=labels)
+    engine = MockInferenceEngine(num_classes=n, scores=scores, labels=labels)
     engine.load()
     result = run_inference(realistic_frame(1), engine, cfg)
-    assert result.class_id == 20
-    assert result.class_name == "Potato___Early_blight"
-    assert result.crop == "Potato"
-    assert result.disease == "Early blight"
+    assert result.class_id == idx
+    assert result.class_name == target
+    assert result.crop == "Banana"
+    assert result.disease == "Sigatoka leaf spot"
 
 
 def test_mock_engine_carries_labels():

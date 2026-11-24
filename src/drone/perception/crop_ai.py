@@ -84,7 +84,7 @@ def model_dir() -> Path:
 
 # ------------------------------------------------------- labels / thresholds
 def load_labels() -> list[str]:
-    """The 38 production labels, read straight from the AI module."""
+    """The production label list, read straight from the AI module."""
     mod = _ai_module()
     if mod is None:
         return []
@@ -96,11 +96,18 @@ def load_production_labels() -> list[str]:
 
 
 # ---------------------------------------------------------------------- engine
-def build_engine(model_path, labels: list[str], expected_classes: int = 38):
-    """Instantiate the AI module's configured backend (onnx by default)."""
+def build_engine(model_path, labels: list[str], expected_classes: int | None = None):
+    """Instantiate the AI module's configured backend (onnx by default).
+
+    The reference-architecture class count is inferred from the label file
+    instead of being hard-coded, so swapping in a different-crop model (e.g.
+    the 387-class India model) needs no code change.
+    """
     mod = _ai_module()
     if mod is None:
         raise mod_error("crop_ai module unavailable")
+    if expected_classes is None:
+        expected_classes = len(labels) or None
     return mod["inference"].create_engine(
         "onnx",
         str(model_path),
@@ -108,6 +115,50 @@ def build_engine(model_path, labels: list[str], expected_classes: int = 38):
         expected_classes=expected_classes,
         strict_label_count=True,
     )
+
+
+# ------------------------------------------------------------------ engine cache
+# Opening an ONNX session costs ~0.5 s on a Raspberry Pi and pulls the whole
+# model file through the page cache, so building a fresh session per request
+# made every scan pay that cost again. The loaded session is reused instead.
+#
+# The key carries the model's size and mtime as well as its path: a model
+# re-uploaded under the same filename must not keep serving the old weights.
+# Only the newest entry is kept, so swapping models cannot leak the old one.
+_ENGINE_CACHE: dict[tuple, object] = {}
+_ENGINE_CACHE_LOCK = threading.Lock()
+
+
+def _engine_key(model_path, labels: list[str], expected_classes: int | None):
+    try:
+        stat = Path(model_path).stat()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        stamp = None
+    return (str(model_path), stamp, tuple(labels), expected_classes)
+
+
+def get_engine(model_path, labels: list[str], expected_classes: int | None = None):
+    """Return a loaded engine, reusing the cached session when possible.
+
+    Falls back to `build_engine` for anything that goes wrong with the cache,
+    so a broken session can never take the API down with it.
+    """
+    key = _engine_key(model_path, labels, expected_classes)
+    with _ENGINE_CACHE_LOCK:
+        engine = _ENGINE_CACHE.get(key)
+        if engine is not None:
+            return engine
+        engine = build_engine(model_path, labels, expected_classes)
+        _ENGINE_CACHE.clear()
+        _ENGINE_CACHE[key] = engine
+        return engine
+
+
+def clear_engine_cache() -> None:
+    """Drop the cached session (used when a model is replaced on disk)."""
+    with _ENGINE_CACHE_LOCK:
+        _ENGINE_CACHE.clear()
 
 
 def mod_error(message: str):
@@ -154,7 +205,7 @@ def model_status(model_path, enabled: bool, confidence_threshold: float) -> dict
 
     labels = load_labels()
     try:
-        engine = build_engine(path, labels)
+        engine = get_engine(path, labels)
         info.update(engine.describe())
         info["status"] = "OK"
         return info
@@ -195,7 +246,7 @@ def analyze(frame, model_path, confidence_threshold: float,
         raise mod_error("cannot analyze frame")
 
     labels = load_labels()
-    engine = build_engine(model_path, labels)
+    engine = get_engine(model_path, labels)
 
     # Use the module's deployed config (ai_disease_detection/config.yaml) so
     # preprocessing (type, mean/std) and model contract always match the model
@@ -236,14 +287,43 @@ def analyze(frame, model_path, confidence_threshold: float,
     reliable = bool(data.get("reliable"))
     confidence = float(data.get("confidence") or 0.0)
 
+    # The closest class the model chose. Always present, so the UI never has
+    # to guard for a missing field: on a confident result it is the detected
+    # class, on a below-threshold verdict it is the candidate that was too
+    # weak to report, and on a quality-gated frame there is none.
+    top_label = meta.get("top_label")
+    if not top_label and data.get("class_name") and data["class_name"] != "Unknown":
+        top_label = data["class_name"]
+    data["top_label"] = top_label
+
     if not reliable and data.get("reason"):
         # A rejected frame must look rejected, not like a low-confidence guess.
         code = data["reason"]
         iq = mod["image_quality"]
-        data.setdefault("message", iq.MESSAGES.get(
-            code, "Image cannot be used for disease detection."))
-        data.setdefault("suggestion", iq.SUGGESTIONS.get(
-            code, "Capture a clearer, well-lit image."))
+        if code == "below_confidence_threshold":
+            # The frame PASSED the quality gate; the model was simply unsure.
+            # The generic fallback ("Image cannot be used for disease
+            # detection") would be wrong here and would send the operator off
+            # to fix the lighting instead of framing the leaf, so say what
+            # actually happened and name the closest candidate.
+            if top_label:
+                data["message"] = (
+                    f"The model was not confident enough to name a disease "
+                    f"(best match {_pretty_label(top_label)} at {confidence:.0%})."
+                )
+            else:
+                data["message"] = (
+                    "The model was not confident enough to name a disease."
+                )
+            data["suggestion"] = (
+                "Move closer so a single leaf fills the frame, or retake the "
+                "photo in even light."
+            )
+        else:
+            data.setdefault("message", iq.MESSAGES.get(
+                code, "Image cannot be used for disease detection."))
+            data.setdefault("suggestion", iq.SUGGESTIONS.get(
+                code, "Capture a clearer, well-lit image."))
 
         # A broken install is a server fault (503), not a rejected photo.
         if code == "IMAGE_QUALITY_UNAVAILABLE":
@@ -291,6 +371,17 @@ def _confidence_band(confidence: float, reliable: bool, high: float,
     if confidence >= medium:
         return "MEDIUM"
     return "LOW"
+
+
+def _pretty_label(name: str | None) -> str:
+    """`Tomato___Late blight` -> `Tomato Late blight`.
+
+    The model's labels are `Crop___Disease`; the triple underscore is a
+    separator, not part of the name an operator should read.
+    """
+    if not name:
+        return ""
+    return name.replace("___", " ").replace("__", " ").strip()
 
 
 def _note_for(data: dict, healthy_keyword: str) -> str | None:

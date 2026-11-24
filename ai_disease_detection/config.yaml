@@ -2,12 +2,14 @@
 # Standalone module. No flight-control settings here by design.
 
 model:
-  # Default deployment: cropguard urbane (static-int8 ResNet50) from Hugging
-  # Face AbhiCommits/cropguard-models. ~99.1% test accuracy on a leaf-grouped
-  # PlantVillage test split (8,125 images); 38 classes in the same order as
-  # labels.txt. Measured on Raspberry Pi 4B: ~146 ms/inference (~6.8 FPS).
-  #   source: https://huggingface.co/AbhiCommits/cropguard-models
-  path: models/cropguard_int8.onnx
+  # Default deployment: India v1 (59 crops, 387 diseases) from the AgriSmart-AI
+  # repo (https://github.com/Vatsal2008/AgriSmart-AI). Trained on Indian crop
+  # diseases including Karnataka staples (ragi/finger millet, coffee, banana,
+  # coconut, sugarcane, paddy, chilli, turmeric, groundnut, etc.). The repo
+  # recommends v1 (224 px, ~212 ms/inference on this CPU) over v2 (336 px).
+  #   clean macro-F1 0.906 | crop-given macro-F1 0.926 | field macro-F1 0.744
+  # Labels are generated from models.json in that repo (same class order).
+  path: models/india_v1.onnx
   labels: models/labels.txt
   #
   # Alternative: our own self-trained EfficientNetB0 export (imagenet
@@ -20,7 +22,7 @@ model:
   # input:  224x224x3 float32
   # output: 38-class probability vector
   input_size: [224, 224]
-  expected_classes: 38
+  expected_classes: 387
 
 preprocessing:
   # cropguard ONNX (timm ResNet50 export) expects ImageNet-normalized input:
@@ -38,7 +40,7 @@ inference:
   backend: onnx
   # Results below this are reported as class_name "Unknown" with
   # reason "below_confidence_threshold" rather than forced to a disease.
-  confidence_threshold: 0.70
+  confidence_threshold: 0.60
   # Labels containing "healthy" (case-insensitive) set healthy=true.
   healthy_keyword: healthy
   # Fail loudly when label count != model output classes. Never guess.
