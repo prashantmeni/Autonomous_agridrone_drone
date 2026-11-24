@@ -5,6 +5,11 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
+# Run as the deployment user, not root: the API accepts commands that reach the
+# flight controller, so it should not own the box. The data/ and logs/ trees
+# must be writable by this user (chown -R agridrone123:agridrone123).
+User=agridrone123
+Group=agridrone123
 ExecStart=/home/agridrone123/agridrone/.venv/bin/python -m drone.main --config /home/agridrone123/agridrone/config/production.yaml
 WorkingDirectory=/home/agridrone123/agridrone
 Restart=always

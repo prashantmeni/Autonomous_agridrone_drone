@@ -4,7 +4,7 @@ This page covers the Raspberry Pi companion-computer setup for the project.
 
 ## Purpose
 
-The Pi is responsible for running the Python application, exposing the API, recording telemetry, and coordinating mission logic. The project expects it to be connected to a Pixhawk/PX4 controller over MAVLink.
+The Pi is responsible for running the Python application, exposing the API, recording telemetry, and coordinating mission logic. The project expects it to be connected to a Pixhawk 2.4.8 flight controller running ArduPilot over MAVLink.
 
 ## Prerequisites
 
@@ -67,17 +67,65 @@ python -m drone.main --config config/production.yaml
 
 ### 6. Start via systemd
 
-The repo includes service files in `systemd/`:
+The repo includes service files in `systemd/`. For a checkout with its own
+virtualenv use `systemd/agridrone.service` (edit the paths and the
+`User=`/`Group=` lines to match the account):
 
 ```bash
-sudo cp systemd/*.service /etc/systemd/system/
+sudo cp systemd/agridrone.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now drone.service
+sudo systemctl enable --now agridrone.service
 ```
+
+The account must own the data and log trees:
+
+```bash
+sudo chown -R agridrone123:agridrone123 ~/agridrone/data ~/agridrone/logs
+```
+
+### 7. Publish the dashboard on port 80
+
+This is what gives the dashboard its **default URL**, and what makes every
+part of the stack start at boot:
+
+```bash
+sudo ./scripts/install_pi_nginx.sh
+```
+
+It installs nginx, puts `deploy/nginx/agridrone.conf` in place, removes
+Debian's default site (which also claims port 80), and enables three units:
+
+| Unit | Role |
+| --- | --- |
+| `agridrone.service` | backend, API, WebSocket, camera, crop monitor |
+| `nginx.service` | port-80 proxy in front of the backend |
+| `avahi-daemon.service` | publishes the `agridrone.local` mDNS name |
+
+After that the dashboard has a fixed address:
+
+| URL | Notes |
+| --- | --- |
+| **`http://agridrone.local/`** | the default; survives an IP change |
+| `http://agridrone/` | same, without the `.local` suffix |
+| `http://<pi-ip>/` | by IP |
+| `http://<pi-ip>:8000/` | backend directly, no proxy |
+
+### 8. Verify the boot behaviour
+
+```bash
+sudo reboot
+# once it is back:
+systemctl is-active agridrone.service nginx avahi-daemon
+curl -s http://agridrone.local/api/health
+```
+
+Expected: all three units report `active`, and the API answers with the
+hardware checks. `status: FAULT` while no flight controller is attached is
+normal on a bench Pi.
 
 ## Safety note
 
-The Pi should not be treated as a substitute for PX4 flight safety. It is a monitoring and orchestration layer.
+The Pi should not be treated as a substitute for ArduPilot flight safety. It is a monitoring and orchestration layer.
 
 ## Related docs
 
