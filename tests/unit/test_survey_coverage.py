@@ -124,3 +124,54 @@ def test_path_is_continuous():
     field = 222.0        # metres across a 0.002 deg field
     assert legs, "plan has no legs"
     assert max(legs) < field, f"a leg crosses the whole field: {max(legs):.0f} m"
+
+
+def test_percentage_overlap_is_rejected():
+    """`side_overlap` is a fraction, not a percentage.
+
+    A percentage (e.g. 20 for 20%) makes the footprint negative, which used to
+    produce an unbounded grid of ~10k waypoints for a half-hectare plot
+    instead of an error.
+    """
+    import pytest
+
+    with pytest.raises(ValueError, match="fraction"):
+        SurveyPlanner(altitude_m=30, side_overlap=20.0)
+    with pytest.raises(ValueError):
+        SurveyPlanner(altitude_m=30, side_overlap=-0.5)
+
+
+def test_non_positive_altitude_is_rejected():
+    import pytest
+
+    with pytest.raises(ValueError, match="altitude"):
+        SurveyPlanner(altitude_m=0)
+
+
+def test_plan_never_exceeds_the_waypoint_ceiling():
+    """A plan that no flight controller can fly is refused, not returned."""
+    import pytest
+
+    # A big field flown very low with near-zero spacing.
+    huge = square(d=0.05)
+    with pytest.raises(ValueError, match="waypoints"):
+        SurveyPlanner(altitude_m=0.5, side_overlap=0.0).generate(huge)
+
+
+def test_api_request_rejects_percentage_overlap():
+    """The HTTP schema must reject a percentage overlap with a 422."""
+    import pytest
+    from pydantic import ValidationError
+
+    from drone.api.schemas import SurveyReq
+
+    gj = square()
+    ok = SurveyReq(boundary_geojson=gj, altitude_m=30, speed_mps=5, overlap=0.7)
+    assert ok.overlap == 0.7
+
+    with pytest.raises(ValidationError):
+        SurveyReq(boundary_geojson=gj, altitude_m=30, speed_mps=5, overlap=20.0)
+    with pytest.raises(ValidationError):
+        SurveyReq(boundary_geojson=gj, altitude_m=30, speed_mps=5, overlap=1.5)
+    with pytest.raises(ValidationError):
+        SurveyReq(boundary_geojson=gj, altitude_m=0, speed_mps=5, overlap=0.7)

@@ -16,6 +16,8 @@ This endpoint accepts a boundary GeoJSON structure and returns waypoints or gene
 
 ## Example request
 
+`overlap` is a **fraction**, not a percentage: `0.7` means 70% side overlap.
+
 ```bash
 curl -X POST http://localhost:8000/api/survey/generate \
   -H 'Content-Type: application/json' \
@@ -35,6 +37,20 @@ curl -X POST http://localhost:8000/api/survey/generate \
     "overlap": 0.2
   }'
 ```
+
+### Request validation
+
+| Field | Accepted | Rejected |
+| --- | --- | --- |
+| `overlap` | `0.0` – `0.95` (a fraction) | `20`, `1.5`, `-0.5` → `422` |
+| `altitude_m` | `> 0`, `<= 500` | `0`, negative → `422` |
+| `speed_mps` | `> 0`, `<= 100` | `0`, negative → `422` |
+
+A percentage `overlap` is rejected on purpose. The planner computes its
+footprint as `fov_width * (1 - overlap)`, so a percentage makes the footprint
+negative and the grid step collapse — which used to produce a plan with tens of
+thousands of waypoints instead of an error. A plan that would need more than
+5000 waypoints is refused too, because no flight controller can fly it.
 
 ## Expected response
 

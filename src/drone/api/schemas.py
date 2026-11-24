@@ -1,5 +1,5 @@
 from __future__ import annotations
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Any
 class TakeoffReq(BaseModel): altitude_m: float = 15.0
 class MissionCreate(BaseModel):
@@ -14,6 +14,11 @@ class BoundaryCreate(BaseModel):
     geojson: dict[str, Any]
 class SurveyReq(BaseModel):
     boundary_geojson: dict[str, Any]
-    altitude_m: float = 20.0
-    speed_mps: float = 5.0
-    overlap: float = 0.7
+    altitude_m: float = Field(default=20.0, gt=0.0, le=500.0)
+    speed_mps: float = Field(default=5.0, gt=0.0, le=100.0)
+    # Side overlap as a FRACTION (0.7 = 70%), not a percentage. The planner
+    # computes its footprint as `fov_width * (1 - overlap)`, so a percentage
+    # value makes the footprint negative and the planner would emit an
+    # unbounded waypoint grid (10k+ points for a half-hectare plot) instead of
+    # a flyable survey. Reject the mistake loudly rather than plan it.
+    overlap: float = Field(default=0.7, ge=0.0, le=0.95)

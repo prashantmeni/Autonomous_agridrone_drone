@@ -79,7 +79,21 @@ def _order_path(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
 class SurveyPlanner:
     """Boustrophedon coverage clipped to the polygon itself."""
 
+    # Hard ceiling on the generated plan. A bad overlap/altitude pair can
+    # otherwise ask for a grid of tens of thousands of points, which no flight
+    # controller can fly and which floods the API response.
+    MAX_WAYPOINTS = 5000
+
     def __init__(self, altitude_m=20.0, speed_mps=5.0, side_overlap=0.7, fov_deg=78.0):
+        # `side_overlap` is a fraction (0.7 = 70%). A percentage value here
+        # makes the footprint negative, so reject it instead of planning a
+        # grid with a negative step.
+        if not 0.0 <= side_overlap <= 0.95:
+            raise ValueError(
+                f"side_overlap must be a fraction between 0.0 and 0.95 "
+                f"(got {side_overlap!r}); 0.7 means 70%")
+        if altitude_m <= 0:
+            raise ValueError(f"altitude_m must be positive (got {altitude_m!r})")
         self.alt = altitude_m
         self.speed = speed_mps
         self.overlap = side_overlap
@@ -120,6 +134,13 @@ class SurveyPlanner:
             clat = sum(p[0] for p in poly) / len(poly)
             clon = sum(p[1] for p in poly) / len(poly)
             lines = [[(clat, clon)]]
+
+        # Refuse an unflyable plan rather than hand it to the flight controller.
+        if len(lines) * 2 > self.MAX_WAYPOINTS:
+            raise ValueError(
+                f"survey plan would need {len(lines) * 2} waypoints, over the "
+                f"{self.MAX_WAYPOINTS} limit; fly higher, reduce the overlap, "
+                f"or survey a smaller boundary")
 
         # Order the segments so the path is continuous instead of alternating
         # blindly (a concave field has disconnected spans on the same latitude).

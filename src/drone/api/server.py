@@ -582,8 +582,15 @@ def create_app(drone_app) -> FastAPI:
     async def survey(r: SurveyReq):
         from ..mapping.survey_planner import SurveyPlanner
         from ..autonomy.geofence import Geofence
-        p = SurveyPlanner(r.altitude_m, r.speed_mps, r.overlap)
-        out = p.generate(r.boundary_geojson)
+        try:
+            p = SurveyPlanner(r.altitude_m, r.speed_mps, r.overlap)
+        except ValueError as e:
+            # An unusable flight plan is the caller's mistake, not a server fault.
+            raise HTTPException(400, str(e))
+        try:
+            out = p.generate(r.boundary_geojson)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         try:
             poly = [(pt[1], pt[0]) for pt in r.boundary_geojson["coordinates"][0]]
             g = Geofence(poly)
