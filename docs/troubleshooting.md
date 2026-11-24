@@ -119,6 +119,18 @@ on a perfectly working libcamera sensor — do not rely on it alone.
   `.venv/bin/python -c "import picamera2"`. `import cv2; cv2.VideoCapture(0)`
   failing on its own is not conclusive: OpenCV 5 needs an index, not a
   `/dev/videoN` path, and the service already converts.
+- **A reseat needs a reboot**: the firmware probes the connectors during
+  boot, so a camera that was just plugged in or re-seated is invisible until
+  the Pi restarts. `sudo reboot`, then check again.
+- **Do not set `camera_auto_detect=0`**: with it off, this firmware never
+  instantiates the CSI receiver at all - `/proc/device-tree/csi@7e800000`
+  stays absent and `rpicam-vid --list-cameras` reports no cameras even with a
+  perfectly good module attached. The setting must stay `1`.
+
+The module fitted here is an **OV5647** (Camera Module v1). It is supported:
+libcamera lists it as `ov5647 [2592x1944 10-bit GBRG]` on the 640x480, 1296x972,
+1920x1080 and 2592x1944 modes, and the service streams it through picamera2 at
+640x480.
 
 Never set `camera.enabled: true` to silence a warning — a camera that is
 configured but absent makes preflight report WARN, which is the honest answer.

@@ -163,6 +163,17 @@ If `rpicam-vid --list-cameras` prints `No cameras available!` the problem is
 hardware, not software — see
 [troubleshooting.md](troubleshooting.md#camera-not-detected).
 
+Two things the firmware does that are worth knowing:
+
+- The connectors are probed **during boot**, so a camera that has just been
+  re-seated stays invisible until the Pi restarts (`sudo reboot`).
+- `camera_auto_detect` must stay `1` in `/boot/firmware/config.txt`. With it
+  set to `0` this firmware never instantiates the CSI receiver, so a working
+  camera is still reported as absent.
+
+The OV5647 module (Camera Module v1) is supported and streams at 640x480
+through picamera2.
+
 ### 9. Verify the boot behaviour
 
 ```bash
