@@ -110,7 +110,60 @@ After that the dashboard has a fixed address:
 | `http://<pi-ip>/` | by IP |
 | `http://<pi-ip>:8000/` | backend directly, no proxy |
 
-### 8. Verify the boot behaviour
+### 8. Fit and verify the camera
+
+**Fit the hardware first, with the Pi powered off.** A CSI camera module goes
+into the connector labelled **CAMERA**, not the one labelled **DISPLAY**; the
+two are physically identical and the wrong one leaves the sensor completely
+invisible to the Pi. Lift the plastic clip, slide the ribbon in until it is
+square and fully seated, then press the clip back down. A USB webcam needs no
+special handling — plug it into any USB port.
+
+Then install the software:
+
+```bash
+sudo ./scripts/install_pi_camera.sh
+```
+
+The script installs `python3-picamera2` and the libcamera tools, makes the
+distro package importable from the project virtualenv (it lands in
+`/usr/lib/python3/dist-packages`, which a venv without system site-packages
+does not see), and then proves that a real frame arrives by capturing one.
+
+Enable the camera in `config/production.yaml`:
+
+```yaml
+camera:
+  enabled: true
+  type: picamera2   # libcamera first; falls back to a USB webcam automatically
+  width: 640
+  height: 480
+  fps: 15
+```
+
+Confirm the sensor is visible **before** blaming the application:
+
+```bash
+rpicam-vid --list-cameras     # authoritative: must print at least one camera
+vcgencmd get_camera           # legacy stack only; not conclusive on its own
+curl -s http://agridrone.local/api/camera/status
+```
+
+`/api/camera/status` must report `"status":"READY"` with `frame_age_s` under a
+second. While the camera is missing the service reports
+`CAMERA_UNAVAILABLE`, retries in the background, and preflight raises a WARN —
+it never invents frames.
+
+`type: picamera2` does not exclude a USB webcam: libcamera is tried first and,
+when it reports no CSI sensor, the service sweeps the V4L2 capture nodes and
+uses the webcam it finds. The Pi's `bcm2835` ISP/codec/hevc nodes are skipped
+by name because opening them stalls.
+
+If `rpicam-vid --list-cameras` prints `No cameras available!` the problem is
+hardware, not software — see
+[troubleshooting.md](troubleshooting.md#camera-not-detected).
+
+### 9. Verify the boot behaviour
 
 ```bash
 sudo reboot

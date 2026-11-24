@@ -76,6 +76,42 @@ Check:
 - websocket endpoint `ws://localhost:8000/ws/telemetry` is available
 - `npm run dev` is running in `dashboard/`
 
+### Camera not detected
+
+The dashboard shows `CAMERA_UNAVAILABLE` and `rpicam-vid --list-cameras` says
+`No cameras available!`. Work down this list — the first three are hardware:
+
+```bash
+rpicam-vid --list-cameras     # authoritative: must list a sensor
+vcgencmd get_camera            # secondary; legacy stack only
+ls /proc/device-tree/csi@7e800000 /proc/device-tree/csi@7e801000
+ls /dev/video*                 # a CSI module gives /dev/video0 (unicam)
+dmesg | grep -iE 'unicam|csi|imx|ov5'
+```
+
+`rpicam-vid --list-cameras` is the check that matters. `vcgencmd get_camera`
+reports on the legacy camera stack, so it can print `supported=0 detected=0`
+on a perfectly working libcamera sensor — do not rely on it alone.
+
+- **`No cameras available!` and no `csi@...` nodes**: the Pi sees no sensor at
+  all. Power the Pi off and reseat the ribbon — it must be in the connector
+  labelled **CAMERA** (not **DISPLAY**), fully inserted, clip closed. A ribbon
+  that worked before and stopped after a reboot was disturbed, not broken
+  software.
+- **Only `bcm2835-isp*` / `bcm2835-codec*` nodes, no `unicam` node**: same
+  cause. Those nodes exist without a sensor and cannot produce frames.
+- **A USB webcam**: `lsusb` must list it as a device, not just the root hubs.
+  `type: picamera2` is still fine — libcamera is tried first, then the service
+  sweeps `/dev/video*` and uses the webcam.
+- **Sensor visible but the app still fails**: the virtualenv cannot import
+  `picamera2`. Run `sudo ./scripts/install_pi_camera.sh` and check
+  `.venv/bin/python -c "import picamera2"`. `import cv2; cv2.VideoCapture(0)`
+  failing on its own is not conclusive: OpenCV 5 needs an index, not a
+  `/dev/videoN` path, and the service already converts.
+
+Never set `camera.enabled: true` to silence a warning — a camera that is
+configured but absent makes preflight report WARN, which is the honest answer.
+
 ### Mission fails to start
 
 Check:
