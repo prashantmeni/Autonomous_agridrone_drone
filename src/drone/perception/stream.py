@@ -7,6 +7,7 @@ MP4 files under data/recordings.
 from __future__ import annotations
 
 import logging
+import platform
 import threading
 import time
 from datetime import datetime
@@ -137,6 +138,20 @@ def _camera_kind(cfg) -> str:
     return (getattr(cfg, "type", "auto") or "auto").strip().lower()
 
 
+def _is_blank_frame(frame) -> bool:
+    """True for an all-black/constant frame.
+
+    Windows laptops commonly expose an IR/Windows-Hello camera at index 0 that
+    opens successfully but only ever returns black frames. Accepting it would
+    make the live view and disease detection useless, so device selection
+    skips it in favour of the next index.
+    """
+    try:
+        return float(frame.mean()) < 5.0 and float(frame.std()) < 1.0
+    except Exception:
+        return False
+
+
 class CameraService:
     def __init__(self, cfg, record_dir: str = "data/recordings"):
         self.cfg = cfg
@@ -158,6 +173,7 @@ class CameraService:
         self._frames_written = 0
         self._retrying = False
         self._reconnects = 0
+        self._device_hint: int | str | None = None
 
     # ------------------------------------------------------------------ start
     def start(self) -> str:
@@ -168,6 +184,7 @@ class CameraService:
             if self._running:
                 return self._status
             self._running = True
+            self._status = "STARTING"
         self._thread = threading.Thread(target=self._run, name="camera-capture", daemon=True)
         self._thread.start()
         time.sleep(0.4)
@@ -205,6 +222,8 @@ class CameraService:
             return None
 
         dev = getattr(self.cfg, "device", "") or self._DEFAULT_DEVICE
+        if platform.system() == "Windows":
+            return self._open_windows_capture(cv2, dev)
 
         # Preferred order: configured geometry first, then fallbacks.
         want = (int(self.cfg.width), int(self.cfg.height))
@@ -218,27 +237,83 @@ class CameraService:
                 return cap
         return None
 
+    def _open_windows_capture(self, cv2, dev):
+        """Probe Windows camera indices until one yields non-blank frames.
+
+        A laptop often exposes several capture devices: an IR/Windows-Hello
+        camera, a virtual camera, and the real RGB webcam. Only one of them
+        produces usable images. The configured device is tried first, then the
+        remaining indices 0-4, and a blank (all-black) device is skipped. The
+        winning index is cached so reconnects go straight back to it.
+        """
+        candidates: list = []
+        if self._device_hint is not None:
+            candidates.append(self._device_hint)
+        raw = str(getattr(self.cfg, "device", "") or "").strip()
+        configured = int(raw) if raw.isdigit() else raw
+        # Index 0 is frequently an IR / Windows-Hello camera on laptops: it
+        # opens but only yields black frames. Probe index 1 first unless the
+        # user configured another device or we already know a working one.
+        preferred = 1 if configured in ("", "0", 0) else configured
+        if preferred not in candidates:
+            candidates.append(preferred)
+        if configured != "" and configured not in candidates:
+            candidates.append(configured)
+        for index in range(5):
+            if index not in candidates:
+                candidates.append(index)
+
+        want = (int(self.cfg.width), int(self.cfg.height))
+        sizes = [want] + [s for s in ((640, 480),) if s != want]
+        backend = getattr(cv2, "CAP_DSHOW", None)
+
+        for index in candidates:
+            for w, h in sizes:
+                cap = self._try_geometry(
+                    cv2, index, w, h, backend=backend, bayer=False, reject_blank=True
+                )
+                if cap is not None:
+                    self._size = self._negotiated_size(cv2, cap, w, h)
+                    self._device_hint = index
+                    log.info("camera opened on Windows device %s at %sx%s", index, *self._size)
+                    return cap
+        return None
+
     # Bound how long one geometry may stall before we move on. V4L2 nodes
     # that cannot stream block in select() for their full timeout, so without
     # this a multi-geometry sweep takes tens of seconds.
     _PROBE_TIMEOUT_S = 2.5
 
-    def _try_geometry(self, cv2, dev: str, w: int, h: int):
-        """Try raw-Bayer then plain capture at one geometry; None if no frames."""
-        try:
-            bayer = _V4L2BayerCapture(cv2, dev, (w, h))
-            if bayer.negotiated():
-                ok, _ = bayer.read()
-                if ok:
-                    log.info("raw bayer capture active at %sx%s", w, h)
-                    return bayer
-            bayer.release()
-        except Exception as e:
-            log.debug("raw bayer capture unavailable on %s at %sx%s: %s", dev, w, h, e)
+    def _try_geometry(self, cv2, dev, w: int, h: int, backend=None,
+                      bayer: bool = True, reject_blank: bool = False):
+        """Try raw-Bayer then plain capture at one geometry; None if no frames.
+
+        `reject_blank` makes the probe skip devices that open but only return
+        all-black frames (IR / privacy-shuttered / virtual cameras).
+        """
+        is_windows = platform.system() == "Windows"
+
+        if bayer and not is_windows:
+            try:
+                raw = _V4L2BayerCapture(cv2, dev, (w, h))
+                if raw.negotiated():
+                    ok, _ = raw.read()
+                    if ok:
+                        log.info("raw bayer capture active at %sx%s", w, h)
+                        return raw
+                raw.release()
+            except Exception as e:
+                log.debug("raw bayer capture unavailable on %s at %sx%s: %s", dev, w, h, e)
 
         cap = None
         try:
-            cap = cv2.VideoCapture(dev, cv2.CAP_V4L2)
+            if backend is not None:
+                cap = cv2.VideoCapture(dev, backend)
+            elif is_windows:
+                fallback = getattr(cv2, "CAP_DSHOW", None)
+                cap = cv2.VideoCapture(dev, fallback) if fallback is not None else cv2.VideoCapture(dev)
+            else:
+                cap = cv2.VideoCapture(dev, cv2.CAP_V4L2)
             if not cap.isOpened():
                 cap.release()
                 return None
@@ -247,10 +322,17 @@ class CameraService:
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             t0 = time.time()
+            blanks = 0
             while time.time() - t0 < self._PROBE_TIMEOUT_S:
                 ok, frame = cap.read()
                 if ok and frame is not None:
-                    return cap
+                    if not reject_blank or not _is_blank_frame(frame):
+                        return cap
+                    blanks += 1
+                    if blanks >= 2:
+                        log.info("device %s at %sx%s returns blank frames; skipping",
+                                 dev, w, h)
+                        break
         except Exception as e:
             log.debug("capture failed on %s at %sx%s: %s", dev, w, h, e)
         try:
@@ -361,11 +443,14 @@ class CameraService:
                 ok, frame = cap.read()
                 if not ok:
                     read_fails += 1
-                    with self._lock:
-                        if self._status == "READY" and read_fails == 1:
-                            log.warning("camera read failed; retrying")
-                        self._status = "CAMERA_UNAVAILABLE"
+                    # One dropped frame is common (auto-exposure, USB hiccup).
+                    # Only report the camera as unavailable once reads keep
+                    # failing, so the dashboard does not flicker.
+                    if read_fails == 1:
+                        log.warning("camera read failed; retrying")
                     if read_fails >= self._READ_FAIL_LIMIT:
+                        with self._lock:
+                            self._status = "CAMERA_UNAVAILABLE"
                         # Unplugged mid-run (or the node went away): drop the
                         # handle and re-probe so a reconnected camera recovers.
                         log.warning("camera lost; attempting to reopen")
@@ -450,14 +535,14 @@ class CameraService:
                     return False
             time.sleep(0.1)
         with self._lock:
-            return self._jpeg is not None
+            return self._jpeg is not None and self._status == "READY"
 
     def snapshot(self, wait_s: float = 12.0) -> bytes | None:
         if self.status()["status"] == "NOT_STARTED":
             self.start()
         self._await_first_frame(wait_s)
         with self._lock:
-            return self._jpeg
+            return self._jpeg if self._status == "READY" else None
 
     def frame(self):
         if self.status()["status"] == "NOT_STARTED":

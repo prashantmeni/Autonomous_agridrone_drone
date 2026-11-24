@@ -3,12 +3,12 @@
 This project follows a simple responsibility split:
 
 - Raspberry Pi runs the Python application and the dashboard-facing API.
-- Pixhawk/PX4 provides stabilization, attitude control, and failsafe behavior.
+- Pixhawk 2.4.8 running ArduPilot provides stabilization, attitude control, and failsafe behavior.
 - The UI is monitoring and control orchestration, not flight authority.
 
 ## Purpose
 
-The architecture is designed for a companion-computer workflow: the Pi decides when to arm, take off, run surveys, and monitor health, while PX4 remains the final authority on actual flight control.
+The architecture is designed for a companion-computer workflow: the Pi decides when to arm, take off, run surveys, and monitor health, while ArduPilot remains the final authority on actual flight control.
 
 ## System layout
 
@@ -22,9 +22,9 @@ flowchart TD
     APP --> PERCEPTION[Camera + vision + disease models]
     APP --> SAFETY[Safety monitors + watchdog]
     SAFETY --> MAV[MAVLink connection]
-    MAV --> PX4[Pixhawk / PX4 controller]
-    PX4 --> MOTORS[ESCs / motors]
-    PX4 --> SENSORS[GPS + IMU + telemetry]
+    MAV --> FC[Pixhawk 2.4.8 / ArduPilot controller]
+    FC --> MOTORS[ESCs / motors]
+    FC --> SENSORS[GPS + IMU + telemetry]
 ```
 
 ## Responsibilities
@@ -34,7 +34,7 @@ flowchart TD
 | Dashboard | Monitor telemetry and send commands | Secondary |
 | Pi app | Mission orchestration, health, telemetry, DB, API | Operational |
 | MAVLink layer | Connect to Pixhawk and fetch telemetry | Communication |
-| PX4 | Stabilization, attitude control, failsafe logic | Authoritative |
+| ArduPilot | Stabilization, attitude control, failsafe logic | Authoritative |
 
 ## Actual project modules
 
@@ -52,7 +52,7 @@ The main Python components are in `src/drone/`:
 
 ## Safety rule
 
-`PX4 safety > Pi autonomy > UI state` is the project policy. The dashboard may report telemetry and mission status, but it is not allowed to override actual flight safety.
+`ArduPilot safety > Pi autonomy > UI state` is the project policy. The dashboard may report telemetry and mission status, but it is not allowed to override actual flight safety.
 
 ## Related docs
 

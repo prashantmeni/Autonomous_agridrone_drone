@@ -454,9 +454,9 @@ def create_app(drone_app) -> FastAPI:
         return status
 
     @app.post("/api/disease/analyze")
-    async def disease_analyze(payload: dict | None = None,
-                              file: UploadFile | None = File(default=None),
+    async def disease_analyze(file: UploadFile | None = File(default=None),
                               mark: str | None = Form(default=None),
+                              tiled: str | None = Form(default=None),
                               _=Depends(guard)):
         """Classify a frame from the camera, or an uploaded still image."""
         from ..runtime import get_services
@@ -466,14 +466,22 @@ def create_app(drone_app) -> FastAPI:
         want_mark = False
         if mark is not None:
             want_mark = str(mark).strip().lower() in ("1", "true", "yes", "on")
-        elif payload:
-            want_mark = bool(payload.get("mark", False))
 
         source = "camera"
         image_path = None
         if file is not None and file.filename:
             source = "upload"
             image_path = str(file.filename)
+
+        # Camera frames are wide, so scan them tile-by-tile: the response then
+        # carries per-tile boxes the Live screen draws over the feed. Still
+        # uploads keep the module's configured default. An explicit form field
+        # wins when one is supplied.
+        want_tiled = None
+        if tiled is not None:
+            want_tiled = str(tiled).strip().lower() in ("1", "true", "yes", "on")
+        elif source == "camera":
+            want_tiled = True
 
         try:
             if source == "upload":
@@ -501,6 +509,7 @@ def create_app(drone_app) -> FastAPI:
                 source=source, image_path=image_path,
                 high_threshold=cfg.confidence_high,
                 medium_threshold=cfg.confidence_medium,
+                tiled=want_tiled,
             )
         except Exception as e:
             raise HTTPException(503, str(e))

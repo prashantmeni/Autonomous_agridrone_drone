@@ -48,7 +48,10 @@ const [report, setReport] = useState<PreflightReport | null>(null);
   const isGo = report?.ready ?? (telemetry.satellites >= 8 && telemetry.battery_remaining_pct >= 25);
 
   const battPct = telemetry.battery_remaining_pct;
-  const battStatus: "ok" | "warn" | "error" = battPct <= 15 ? "error" : battPct <= 25 ? "warn" : "ok";
+  // -1 is the "no battery telemetry" sentinel: unknown must never read as
+  // critical (a bench FC on USB power reports no battery at all).
+  const battKnown = battPct >= 0;
+  const battStatus: "ok" | "warn" | "error" = !battKnown ? "warn" : battPct <= 15 ? "error" : battPct <= 25 ? "warn" : "ok";
 
   const gpsOk = telemetry.satellites >= 8;
   const cpuPct = healthData?.pi?.cpu_pct;
@@ -60,9 +63,12 @@ const [report, setReport] = useState<PreflightReport | null>(null);
 
   const flightCards: HealthCard[] = [
     {
-      label: "Battery", value: battPct >= 0 ? `${battPct}%` : "—", unit: `${telemetry.battery_voltage_v.toFixed(1)}V`,
-      sub: battStatus === "error" ? "CRITICAL — RTH NOW" : battStatus === "warn" ? "Low — consider landing" : "Nominal",
-      status: battStatus, pct: battPct, icon: <Battery size={22} />,
+      label: "Battery", value: battKnown ? `${battPct}%` : "—",
+      unit: telemetry.battery_voltage_v > 0 ? `${telemetry.battery_voltage_v.toFixed(1)}V` : "no data",
+      sub: !battKnown ? "No battery telemetry from flight controller"
+        : battStatus === "error" ? "CRITICAL — RTH NOW"
+        : battStatus === "warn" ? "Low — consider landing" : "Nominal",
+      status: battStatus, pct: battKnown ? battPct : undefined, icon: <Battery size={22} />,
     },
     {
       label: "GNSS / GPS", value: `${telemetry.satellites} sats`, unit: `HDOP ${telemetry.hdop.toFixed(1)}`,

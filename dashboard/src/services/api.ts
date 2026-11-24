@@ -97,8 +97,22 @@ export const api = {
   streamUrl: () => "/api/camera/stream",
 
   // Disease detection
-  analyzeDisease: (mark = false) =>
-    api.post<DiseaseAnalysis>("/api/disease/analyze", { mark }),
+  analyzeDisease: (mark = false, tiled = true) => {
+    // The endpoint also accepts uploads, so it reads multipart form fields.
+    // A JSON body would be ignored because of the File/Form parameters.
+    const form = new FormData();
+    form.append("mark", String(mark));
+    form.append("tiled", String(tiled));
+    return fetch("/api/disease/analyze", {
+      method: "POST",
+      headers: getHeaders(true),
+      body: form,
+    }).then(async (res) => {
+      const text = await res.text();
+      if (!res.ok) throw new Error(extractDetail(text) || `analyze failed with status ${res.status}`);
+      return JSON.parse(text) as DiseaseAnalysis;
+    });
+  },
   // Same pipeline, but fed a still image instead of the live camera frame.
   analyzeDiseaseImage: (file: File, mark = false) => {
     const form = new FormData();

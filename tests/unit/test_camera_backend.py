@@ -4,12 +4,17 @@ Covers the picamera2 branch wiring only: dispatch on `cfg.type`, graceful
 unavailability when the optional package is missing, and a stubbed end-to-end
 capture loop without hardware.
 """
+import builtins
 import sys
 from types import SimpleNamespace
 
 import numpy as np
 
 from drone.perception.stream import CameraService, _camera_kind, _Picamera2Capture
+
+# Captured before any test monkeypatches builtins.__import__: a fake importer
+# must delegate to the real one, otherwise delegating re-enters itself.
+_REAL_IMPORT = builtins.__import__
 
 
 def cam_cfg(**kw):
@@ -31,7 +36,7 @@ def test_picamera2_missing_is_graceful(monkeypatch):
     def fake_import(name, *a, **k):
         if name == "picamera2":
             raise ImportError("no picamera2")
-        return __import__(name, *a, **k)
+        return _REAL_IMPORT(name, *a, **k)
 
     monkeypatch.setattr("builtins.__import__", fake_import)
     svc = CameraService(cam_cfg(type="picamera2"), record_dir="data/recordings")
@@ -41,12 +46,11 @@ def test_picamera2_missing_is_graceful(monkeypatch):
 
 def test_picamera2_branch_uses_libcamera_not_v4l2(monkeypatch):
     """type=picamera2 must pick _Picamera2Capture and never call the V4L2 sweep."""
-    called = {"cv2": False}
 
     def fake_import(name, *a, **k):
         if name == "picamera2":
             return sys.modules["tests_fake_picamera2"]
-        return __import__(name, *a, **k)
+        return _REAL_IMPORT(name, *a, **k)
 
     class FakeCam:
         def __init__(self):
@@ -92,7 +96,7 @@ def test_auto_type_keeps_v4l2_sweep(monkeypatch):
     def fake_import(name, *a, **k):
         if name == "picamera2":
             raise ImportError("must not be imported for auto")
-        return __import__(name, *a, **k)
+        return _REAL_IMPORT(name, *a, **k)
 
     monkeypatch.setattr("builtins.__import__", fake_import)
     svc = CameraService(cam_cfg(type="auto"), record_dir="data/recordings")
@@ -124,3 +128,109 @@ def test_auto_type_keeps_v4l2_sweep(monkeypatch):
     cap = svc._open_capture(cv2=FakeCV2)
     assert cap is None
     assert "VideoCapture" in calls
+
+
+# ------------------------------------------------------- Windows device pick
+def test_windows_skips_blank_camera_index(monkeypatch):
+    """An IR/black device at index 0 must not shadow the real webcam at index 1."""
+    import drone.perception.stream as stream_mod
+
+    monkeypatch.setattr(stream_mod.platform, "system", lambda: "Windows")
+    opened = []
+
+    class FakeCap:
+        def __init__(self, index):
+            self.index = index
+            self.released = False
+
+        def isOpened(self):
+            return not self.released
+
+        def set(self, *a, **k):
+            return True
+
+        def get(self, prop):
+            return 1280 if prop == FakeCV2.CAP_PROP_FRAME_WIDTH else 720
+
+        def read(self):
+            frame = np.zeros((48, 64, 3), np.uint8)
+            if self.index != 0:
+                frame[:] = 120  # a real, non-blank image
+            return True, frame
+
+        def release(self):
+            self.released = True
+
+    class FakeCV2:
+        CAP_DSHOW = 700
+        CAP_PROP_FOURCC = 1
+        CAP_PROP_CONVERT_RGB = 2
+        CAP_PROP_FRAME_WIDTH = 3
+        CAP_PROP_FRAME_HEIGHT = 4
+        CAP_PROP_BUFFERSIZE = 5
+
+        @staticmethod
+        def VideoWriter_fourcc(*a):
+            return 0
+
+        @staticmethod
+        def VideoCapture(index, backend=None):
+            opened.append(index)
+            return FakeCap(index)
+
+    svc = CameraService(cam_cfg(device="0"))
+    cap = svc._open_capture(cv2=FakeCV2)
+
+    assert cap is not None
+    assert svc._device_hint == 1, "should pick the real webcam at index 1"
+    assert opened[0] == 1, "index 1 is probed first to avoid the IR/black device"
+
+
+def test_windows_returns_none_when_all_devices_blank(monkeypatch):
+    import drone.perception.stream as stream_mod
+
+    monkeypatch.setattr(stream_mod.platform, "system", lambda: "Windows")
+
+    class BlankCap:
+        def isOpened(self):
+            return True
+
+        def set(self, *a, **k):
+            return True
+
+        def get(self, prop):
+            return 640
+
+        def read(self):
+            return True, np.zeros((8, 8, 3), np.uint8)
+
+        def release(self):
+            pass
+
+    class FakeCV2:
+        CAP_DSHOW = 700
+        CAP_PROP_FOURCC = 1
+        CAP_PROP_CONVERT_RGB = 2
+        CAP_PROP_FRAME_WIDTH = 3
+        CAP_PROP_FRAME_HEIGHT = 4
+        CAP_PROP_BUFFERSIZE = 5
+
+        @staticmethod
+        def VideoWriter_fourcc(*a):
+            return 0
+
+        @staticmethod
+        def VideoCapture(index, backend=None):
+            return BlankCap()
+
+    svc = CameraService(cam_cfg(device="0"))
+    assert svc._open_capture(cv2=FakeCV2) is None
+
+
+def test_snapshot_requires_ready_status():
+    """Never hand back a cached black warm-up frame as a snapshot."""
+    svc = CameraService(cam_cfg(), record_dir="data/recordings")
+    svc._running = True
+    svc._status = "STARTING"
+    svc._jpeg = b"not-a-real-jpeg"
+    assert svc.snapshot(wait_s=0.2) is None

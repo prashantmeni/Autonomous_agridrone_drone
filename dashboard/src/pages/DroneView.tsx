@@ -58,10 +58,12 @@ const phaseOf = (t: TelemetryData, charging: ChargingStatus | null): Phase => {
 const MODES = [
   { id: "TAKEOFF", label: "Takeoff", match: (m: string) => m === "AUTO/TAKEOFF" },
   { id: "AUTO", label: "Auto", match: (m: string) => m === "AUTO/MISSION" || m === "AUTO" },
+  // ArduPilot spells the same behaviours differently (its heartbeat reports
+  // LOITER/ALT_HOLD/STABILIZE/POSHOLD), so a chip must match either dialect.
   { id: "HOLD", label: "Hold", match: (m: string) => m === "AUTO/LOITER" || m === "HOLD" || m === "LOITER" },
-  { id: "ALTCTL", label: "Altitude", match: (m: string) => m === "ALTCTL" },
-  { id: "STABILIZED", label: "Stabilized", match: (m: string) => m === "STABILIZED" },
-  { id: "POSCTL", label: "Position", match: (m: string) => m === "POSCTL" },
+  { id: "ALTCTL", label: "Altitude", match: (m: string) => m === "ALTCTL" || m === "ALT_HOLD" },
+  { id: "STABILIZED", label: "Stabilized", match: (m: string) => m === "STABILIZED" || m === "STABILIZE" },
+  { id: "POSCTL", label: "Position", match: (m: string) => m === "POSCTL" || m === "POSHOLD" },
 ];
 
 export const DroneView: React.FC<DroneViewProps> = ({

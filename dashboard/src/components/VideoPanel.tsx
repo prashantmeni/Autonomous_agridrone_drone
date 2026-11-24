@@ -15,7 +15,7 @@ import {
   Maximize2,
   Minimize2,
 } from "lucide-react";
-import { TelemetryData, CameraStatus, GimbalStatus, PrecisionLandingStatus, DiseaseAnalysis } from "../types";
+import { TelemetryData, CameraStatus, GimbalStatus, PrecisionLandingStatus, DiseaseAnalysis, DiseaseTile } from "../types";
 import { api } from "../services/api";
 
 interface VideoPanelProps {
@@ -34,6 +34,39 @@ const fmtTimer = (secs: number) => {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 };
 
+/** Model labels look like "Corn_(maize)___Northern_Leaf_Blight". */
+const shortLabel = (name?: string | null) =>
+  (name || "")
+    .replace(/\(.*?\)/g, "")
+    .replace(/_+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 22);
+
+const isHealthyName = (name?: string | null) =>
+  !!name && name.toLowerCase().includes("healthy");
+
+const REASON_SHORT: Record<string, string> = {
+  IMAGE_TOO_DARK: "TOO DARK",
+  IMAGE_TOO_BRIGHT: "TOO BRIGHT",
+  IMAGE_TOO_BLURRY: "TOO BLURRY",
+  IMAGE_TOO_SMALL: "TOO SMALL",
+  IMAGE_NO_DETAIL: "NO DETAIL",
+  IMAGE_INVALID: "INVALID FRAME",
+  IMAGE_NO_LABELS: "NO LABELS",
+  IMAGE_QUALITY_UNAVAILABLE: "QUALITY N/A",
+};
+
+const reasonShort = (code?: string | null) =>
+  (code && REASON_SHORT[code]) || shortLabel(code || "NO READING");
+
+/** diseased / unclear / healthy — drives the colour of a tile. */
+const tileState = (t: DiseaseTile): "diseased" | "unclear" | "healthy" => {
+  if (!t.reliable) return "unclear";
+  if (t.healthy || isHealthyName(t.class_name)) return "healthy";
+  return "diseased";
+};
+
 export const VideoPanel: React.FC<VideoPanelProps> = ({
   telemetry,
   precision,
@@ -49,6 +82,11 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
   const [analyzing, setAnalyzing] = useState(false);
   const [streamKey, setStreamKey] = useState(0);
   const [isFs, setIsFs] = useState(false);
+  const [liveScan, setLiveScan] = useState<DiseaseAnalysis | null>(null);
+  const [autoScan, setAutoScan] = useState(true);
+  const [scanning, setScanning] = useState(false);
+  const [view, setView] = useState({ w: 0, h: 0 });
+  const scanBusy = useRef(false);
   const imgRef = useRef<HTMLImageElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
 
@@ -56,6 +94,22 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
     const onChange = () => setIsFs(document.fullscreenElement === shellRef.current);
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  // Track the rendered size of the feed so overlay boxes can be mapped through
+  // the same letterboxing object-fit: contain applies.
+  useEffect(() => {
+    const el = imgRef.current;
+    if (!el) return;
+    const sync = () => setView({ w: el.clientWidth, h: el.clientHeight });
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    window.addEventListener("resize", sync);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", sync);
+    };
   }, []);
 
   const toggleFs = () => {
@@ -151,6 +205,84 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
   const recording = cam?.recording ?? false;
   const precisionActive = precision?.active ?? false;
 
+  // Continuous crop scan: re-analyze the live frame so the affected zones and
+  // their status stay current. One request in flight at a time, and the last
+  // good result is kept if a scan fails transiently.
+  useEffect(() => {
+    if (!autoScan || !live) return;
+    let alive = true;
+    const run = async () => {
+      if (scanBusy.current) return;
+      scanBusy.current = true;
+      setScanning(true);
+      try {
+        const res = await api.analyzeDisease(false);
+        if (alive) setLiveScan(res);
+      } catch {
+        /* keep the previous overlay rather than blanking the screen */
+      } finally {
+        scanBusy.current = false;
+        if (alive) setScanning(false);
+      }
+    };
+    run();
+    const id = setInterval(run, 4000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [autoScan, live]);
+
+  const tiles = liveScan?.tiles ?? [];
+  const frameW = liveScan?.image_quality?.metrics?.width || cam?.width || 0;
+  const frameH = liveScan?.image_quality?.metrics?.height || cam?.height || 0;
+  const scale =
+    frameW > 0 && frameH > 0 && view.w > 0 && view.h > 0
+      ? Math.min(view.w / frameW, view.h / frameH)
+      : 0;
+  const offX = (view.w - frameW * scale) / 2;
+  const offY = (view.h - frameH * scale) / 2;
+
+  const diseasedTiles = tiles.filter((t) => tileState(t) === "diseased");
+  const unclearTiles = tiles.filter((t) => tileState(t) === "unclear");
+  const healthyTiles = tiles.filter((t) => tileState(t) === "healthy");
+  const affectedPct =
+    frameW > 0 && frameH > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (diseasedTiles.reduce((sum, t) => sum + t.w * t.h, 0) /
+              (frameW * frameH)) *
+              100,
+          ),
+        )
+      : 0;
+
+  const bestDiseased = [...diseasedTiles].sort((a, b) => b.confidence - a.confidence)[0];
+  const scanOk = liveScan?.status === "OK";
+  const scanHealthy =
+    scanOk && (liveScan?.healthy || isHealthyName(liveScan?.disease));
+  
+  // Overall status: if ANY diseased tile exists, the crop is affected
+  const hasDiseasedTiles = diseasedTiles.length > 0;
+  const scanTone = !liveScan
+    ? "warn"
+    : hasDiseasedTiles
+      ? "bad"
+      : scanHealthy
+        ? "ok"
+        : "warn";
+  
+  const scanChipText = scanning && !liveScan
+    ? "SCANNING"
+    : !liveScan
+      ? "CROP SCAN"
+      : hasDiseasedTiles
+        ? `AFFECTED ${affectedPct}%`
+        : scanHealthy
+          ? "CROP HEALTHY"
+          : reasonShort(liveScan.error_code || liveScan.status);
+
   return (
     <div ref={shellRef} className={`video-shell ${embedded ? "embedded" : ""}`}>
       {/* Stream */}
@@ -163,6 +295,33 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
         onError={() => setStreamKey((k) => k + 1)}
       />
 
+      {/* Live affected-area overlay: tile boxes mapped through object-fit */}
+      {autoScan && live && scale > 0 && tiles.length > 0 && (
+        <div className="tile-overlay" aria-hidden="true">
+          {tiles.map((t, i) => {
+            const state = tileState(t);
+            return (
+              <div
+                key={`${t.x}:${t.y}:${i}`}
+                className={`tile-box ${state}`}
+                style={{
+                  left: offX + t.x * scale,
+                  top: offY + t.y * scale,
+                  width: Math.max(1, t.w * scale),
+                  height: Math.max(1, t.h * scale),
+                }}
+              >
+                {state !== "healthy" && t.confidence >= 0.5 && (
+                  <span className="tile-tag">
+                    {shortLabel(t.class_name)} {Math.round(t.confidence * 100)}%
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Top overlay strip */}
       <div className="video-top">
         <div className="chip-row">
@@ -170,6 +329,12 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
             <span className="pulse-dot" />
             {live ? `LIVE ${cam?.width}×${cam?.height}` : cam?.status === "NOT_STARTED" ? "CAMERA IDLE" : "NO SIGNAL"}
           </span>
+          {live && (
+            <span className={`chip chip-${scanTone}`} title="Continuous crop disease scan">
+              <Scan size={10} className={scanning ? "scan-spin" : undefined} />
+              {scanChipText}
+            </span>
+          )}
           {recording && (
             <span className="chip chip-rec">
               <Circle size={8} fill="#ef4444" /> REC {fmtTimer(cam?.recording_s || 0)}
@@ -182,6 +347,14 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
         </div>
 
         <div className="chip-row">
+          <button
+            className={`chip-btn ${autoScan ? "chip-btn-on" : ""}`}
+            onClick={() => setAutoScan((v) => !v)}
+            title="Toggle the continuous affected-area scan overlay"
+          >
+            <Scan size={12} />
+            Auto
+          </button>
           <button className="chip-btn" onClick={runAnalysis} disabled={analyzing} title="Run crop disease analysis on current frame">
             <Scan size={12} />
             {analyzing ? "Analyzing…" : "Analyze"}
@@ -256,6 +429,42 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
         <div className="charging-overlay">
           <Zap size={16} fill="currentColor" />
           WIRELESS CHARGING — docked on landing pad
+        </div>
+      )}
+
+      {/* Live affected-area status */}
+      {autoScan && live && liveScan && (
+        <div className={`scan-hud ${scanTone}`}>
+          <div className="scan-hud-head">
+            <span className={`scan-dot ${scanning ? "busy" : ""}`} />
+            <b>LIVE CROP SCAN</b>
+            <span className="scan-hud-sub">
+              {tiles.length > 0
+                ? `${tiles.length} zones`
+                : reasonShort(liveScan.error_code || liveScan.status)}
+            </span>
+          </div>
+          {tiles.length > 0 && (
+            <>
+              <div className="scan-hud-stats">
+                <span className="bad">{affectedPct}% affected</span>
+                <span>{diseasedTiles.length} diseased</span>
+                <span className="warn">{unclearTiles.length} unclear</span>
+                <span className="ok">{healthyTiles.length} healthy</span>
+              </div>
+              {bestDiseased && (
+                <div className="scan-hud-best">
+                  Top: {shortLabel(bestDiseased.class_name)} ·{" "}
+                  {Math.round(bestDiseased.confidence * 100)}%
+                </div>
+              )}
+              <div className="scan-legend">
+                <span><i className="sw diseased" />Affected</span>
+                <span><i className="sw unclear" />Suspected</span>
+                <span><i className="sw healthy" />Healthy</span>
+              </div>
+            </>
+          )}
         </div>
       )}
 
