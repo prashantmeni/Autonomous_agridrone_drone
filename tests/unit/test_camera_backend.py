@@ -234,3 +234,173 @@ def test_snapshot_requires_ready_status():
     svc._status = "STARTING"
     svc._jpeg = b"not-a-real-jpeg"
     assert svc.snapshot(wait_s=0.2) is None
+
+
+# ------------------------------------------------- CSI configured, USB fitted
+def test_picamera2_falls_back_to_a_usb_webcam(monkeypatch):
+    """type=picamera2 must not rule out a USB webcam when libcamera is empty.
+
+    A Pi with `camera.type: picamera2` and a USB camera plugged in used to
+    report CAMERA_UNAVAILABLE forever: the libcamera branch returned early and
+    the V4L2 sweep that would have found the webcam never ran.
+    """
+    def fake_import(name, *a, **k):
+        if name == "picamera2":
+            # libcamera is installed but reports "No cameras available!".
+            def no_camera():
+                raise RuntimeError("No camera number 0 found")
+            return SimpleNamespace(Picamera2=no_camera)
+        return _REAL_IMPORT(name, *a, **k)
+
+    monkeypatch.setattr("builtins.__import__", fake_import)
+
+    opened = []
+
+    class FakeCap:
+        def isOpened(self):
+            return True
+
+        def set(self, *a, **k):
+            return True
+
+        def get(self, prop):
+            return 640 if prop == FakeCV2.CAP_PROP_FRAME_WIDTH else 480
+
+        def read(self):
+            return True, np.full((48, 64, 3), 90, np.uint8)
+
+        def release(self):
+            pass
+
+    class FakeCV2:
+        CAP_V4L2 = 200
+        CAP_PROP_FOURCC = 1
+        CAP_PROP_CONVERT_RGB = 2
+        CAP_PROP_FRAME_WIDTH = 3
+        CAP_PROP_FRAME_HEIGHT = 4
+        CAP_PROP_BUFFERSIZE = 5
+
+        @staticmethod
+        def VideoWriter_fourcc(*a):
+            return 0
+
+        @staticmethod
+        def VideoCapture(dev, backend=None):
+            opened.append(dev)
+            return FakeCap()
+
+    svc = CameraService(cam_cfg(type="picamera2", width=640, height=480))
+    cap = svc._open_capture(cv2=FakeCV2)
+
+    assert cap is not None, "the USB webcam should have been found"
+    assert opened, "the V4L2 sweep must run after libcamera finds nothing"
+
+
+def test_candidate_devices_skip_isp_and_codec_nodes(tmp_path, monkeypatch):
+    """Only real capture sources are probed; pipeline stages stall on open."""
+    import drone.perception.stream as stream_mod
+
+    # Build a fake /sys/class/video4linux plus /dev/video* listing.
+    sysroot = tmp_path / "video4linux"
+    names = {
+        "video0": "unicam-image",
+        "video10": "bcm2835-codec-decode",
+        "video13": "bcm2835-isp-output0",
+        "video18": "bcm2835-codec-image_fx",
+        "video19": "rpi-hevc-dec",
+        "video2": "USB2.0 Camera",
+    }
+    for node, name in names.items():
+        d = sysroot / node
+        d.mkdir(parents=True)
+        (d / "name").write_text(name + "\n")
+
+    monkeypatch.setattr("glob.glob", lambda p: ["/dev/" + n for n in names])
+    real_open = open
+
+    def fake_open(path, *a, **k):
+        p = str(path)
+        if p.startswith("/sys/class/video4linux/"):
+            node = p.split("/sys/class/video4linux/", 1)[1].split("/", 1)[0]
+            return real_open(sysroot / node / "name", *a, **k)
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr("builtins.open", fake_open)
+
+    svc = CameraService(cam_cfg(type="picamera2"))
+    devs = svc._candidate_devices("")
+
+    assert "/dev/video0" in devs, "a CSI capture node is a real source"
+    assert "/dev/video2" in devs, "a USB webcam node is a real source"
+    for pipeline in ("/dev/video10", "/dev/video13", "/dev/video18",
+                     "/dev/video19"):
+        assert pipeline not in devs, f"{pipeline} is a pipeline stage"
+
+
+def test_configured_device_is_probed_first():
+    svc = CameraService(cam_cfg(type="auto", device="/dev/video7"))
+    assert svc._candidate_devices("/dev/video7")[0] == "/dev/video7"
+
+
+def test_v4l2_device_path_becomes_an_index():
+    """OpenCV's V4L2 backend refuses a /dev path; it must be given the index.
+
+    Passing the path emits "backend is generally available but can't be used
+    to capture by name" and yields no frames even on a working camera, so
+    every V4L2 open goes through _v4l2_target first.
+    """
+    from drone.perception.stream import _v4l2_target
+
+    assert _v4l2_target("/dev/video0") == 0
+    assert _v4l2_target("/dev/video2") == 2
+    assert _v4l2_target("/dev/video13") == 13
+    # Anything that is not a plain video node is passed through untouched.
+    assert _v4l2_target("/dev/ttyUSB0") == "/dev/ttyUSB0"
+    assert _v4l2_target(0) == 0
+
+
+def test_try_geometry_opens_v4l2_by_index(monkeypatch):
+    """The sweep must hand cv2 an int, not a /dev path, on Linux."""
+    import drone.perception.stream as stream_mod
+
+    monkeypatch.setattr(stream_mod.platform, "system", lambda: "Linux")
+    seen = []
+
+    class FakeCap:
+        def isOpened(self):
+            return True
+
+        def set(self, *a, **k):
+            return True
+
+        def get(self, prop):
+            return 640 if prop == FakeCV2.CAP_PROP_FRAME_WIDTH else 480
+
+        def read(self):
+            return True, np.full((8, 8, 3), 80, np.uint8)
+
+        def release(self):
+            pass
+
+    class FakeCV2:
+        CAP_V4L2 = 200
+        CAP_PROP_FOURCC = 1
+        CAP_PROP_CONVERT_RGB = 2
+        CAP_PROP_FRAME_WIDTH = 3
+        CAP_PROP_FRAME_HEIGHT = 4
+        CAP_PROP_BUFFERSIZE = 5
+
+        @staticmethod
+        def VideoWriter_fourcc(*a):
+            return 0
+
+        @staticmethod
+        def VideoCapture(target, backend=None):
+            seen.append(target)
+            return FakeCap()
+
+    svc = CameraService(cam_cfg(type="auto", device="/dev/video4"))
+    cap = svc._try_geometry(FakeCV2, "/dev/video4", 640, 480, bayer=False)
+
+    assert cap is not None
+    assert seen and seen[0] == 4, f"expected index 4, got {seen[0]!r}"

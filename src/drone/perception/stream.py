@@ -16,6 +16,20 @@ from pathlib import Path
 log = logging.getLogger("drone.perception.stream")
 
 
+def _v4l2_target(dev):
+    """Turn ``/dev/videoN`` into the index OpenCV's V4L2 backend accepts.
+
+    OpenCV 5.x refuses to open a V4L2 device by name ("backend is generally
+    available but can't be used to capture by name") and only takes an index.
+    Passing the path therefore never yields frames even on a working camera.
+    """
+    if isinstance(dev, str) and dev.startswith("/dev/video"):
+        tail = dev[len("/dev/video"):]
+        if tail.isdigit():
+            return int(tail)
+    return dev
+
+
 class _V4L2BayerCapture:
     """Raw capture for 10-bit Bayer V4L2 sensors (e.g. Raspberry Pi OV5647).
 
@@ -30,7 +44,7 @@ class _V4L2BayerCapture:
         self._cv2 = cv2
         self._np = np
         self.w, self.h = size
-        cap = cv2.VideoCapture(dev, cv2.CAP_V4L2)
+        cap = cv2.VideoCapture(_v4l2_target(dev), cv2.CAP_V4L2)
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"GB10"))
         cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.w)
@@ -174,6 +188,8 @@ class CameraService:
         self._retrying = False
         self._reconnects = 0
         self._device_hint: int | str | None = None
+        # The node the capture was actually opened on, for logs and status.
+        self._device: str | None = None
 
     # ------------------------------------------------------------------ start
     def start(self) -> str:
@@ -204,9 +220,10 @@ class CameraService:
     def _open_capture(self, cv2):
         """Open the camera, negotiating a geometry the sensor actually supports.
 
-        Types picamera2/csi/pi use libcamera (the reliable path for Raspberry
-        Pi camera modules). Everything else uses the V4L2 sweep below. Returns
-        an opened capture, or None when no geometry yields frames. The granted
+        Types picamera2/csi/pi use libcamera first (the reliable path for
+        Raspberry Pi camera modules). Everything else, and the fallback when
+        libcamera reports no CSI sensor, uses the V4L2 sweep below. Returns an
+        opened capture, or None when no geometry yields frames. The granted
         size is written back to self._size so status and recording agree with
         the real frames.
         """
@@ -219,23 +236,62 @@ class CameraService:
                 log.info("picamera2 camera opened at %sx%s", *self._size)
                 return cap
             cap.release()
-            return None
+            # libcamera found no CSI sensor. A USB webcam is still a perfectly
+            # good camera, so fall through to the V4L2 sweep instead of
+            # reporting UNAVAILABLE just because the configured backend is CSI.
+            log.info("picamera2 found no CSI camera; trying V4L2 capture nodes")
 
-        dev = getattr(self.cfg, "device", "") or self._DEFAULT_DEVICE
+        configured = str(getattr(self.cfg, "device", "") or "").strip()
         if platform.system() == "Windows":
-            return self._open_windows_capture(cv2, dev)
+            return self._open_windows_capture(cv2, configured or self._DEFAULT_DEVICE)
 
         # Preferred order: configured geometry first, then fallbacks.
         want = (int(self.cfg.width), int(self.cfg.height))
         sizes = [want] + [s for s in self._FALLBACK_SIZES if s != want]
 
-        for w, h in sizes:
-            cap = self._try_geometry(cv2, dev, w, h)
-            if cap is not None:
-                self._size = self._negotiated_size(cv2, cap, w, h)
-                log.info("camera opened on %s at %sx%s", dev, *self._size)
-                return cap
+        for dev in self._candidate_devices(configured):
+            for w, h in sizes:
+                cap = self._try_geometry(cv2, dev, w, h)
+                if cap is not None:
+                    self._size = self._negotiated_size(cv2, cap, w, h)
+                    self._device = dev
+                    log.info("camera opened on %s at %sx%s", dev, *self._size)
+                    return cap
         return None
+
+    def _candidate_devices(self, configured: str = "") -> list[str]:
+        """Capture nodes to probe, configured device first.
+
+        A USB webcam appears as /dev/videoN next to the Pi's ISP and codec
+        pipeline nodes, which have no sensor behind them and stall on open.
+        The node's name is the only reliable discriminator, so pipeline
+        stages are filtered out and real capture sources are kept.
+        """
+        import glob as _glob
+
+        devs: list[str] = []
+        if configured.startswith("/dev/"):
+            devs.append(configured)
+        elif configured.isdigit():
+            devs.append(f"/dev/video{configured}")
+
+        for node in sorted(_glob.glob("/dev/video*")):
+            base = node.rsplit("/", 1)[-1]
+            try:
+                name = open(
+                    f"/sys/class/video4linux/{base}/name"
+                ).read().strip().lower()
+            except Exception:
+                name = ""
+            if any(tag in name for tag in
+                   ("codec", "isp", "hevc", "stats", "image_fx")):
+                continue
+            if node not in devs:
+                devs.append(node)
+
+        if not devs:
+            devs = [self._DEFAULT_DEVICE]
+        return devs
 
     def _open_windows_capture(self, cv2, dev):
         """Probe Windows camera indices until one yields non-blank frames.
@@ -313,7 +369,8 @@ class CameraService:
                 fallback = getattr(cv2, "CAP_DSHOW", None)
                 cap = cv2.VideoCapture(dev, fallback) if fallback is not None else cv2.VideoCapture(dev)
             else:
-                cap = cv2.VideoCapture(dev, cv2.CAP_V4L2)
+                # V4L2 takes an index, not a /dev path (see _v4l2_target).
+                cap = cv2.VideoCapture(_v4l2_target(dev), cv2.CAP_V4L2)
             if not cap.isOpened():
                 cap.release()
                 return None

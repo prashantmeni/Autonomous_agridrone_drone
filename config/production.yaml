@@ -5,9 +5,11 @@ mavlink:
 telemetry:
   rate_hz: 5
 camera:
-  # Set false while no camera module is fitted: preflight then reports
-  # SKIPPED instead of warning about hardware that is intentionally absent.
-  enabled: false
+  # Enabled: a camera is fitted. A CSI module is opened through libcamera,
+  # and when libcamera reports no sensor the service falls back to a USB
+  # webcam on the V4L2 nodes. While nothing is detected preflight reports
+  # WARN rather than pretending the camera is ready.
+  enabled: true
   # CSI camera module (Raspberry Pi OV5647) via libcamera/picamera2. `auto`
   # would try raw V4L2 Bayer reads, which stall on unicam nodes.
   type: picamera2
