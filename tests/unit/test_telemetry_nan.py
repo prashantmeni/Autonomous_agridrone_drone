@@ -76,3 +76,56 @@ def test_snapshot_is_json_serialisable_after_nan_input():
     # allow_nan=False is what FastAPI's encoder enforces
     text = json.dumps(st.snap.to_dict(), allow_nan=False)
     assert "NaN" not in text
+
+
+# ---------------------------------------------------- BAD_DATA is not telemetry
+def test_bad_data_does_not_refresh_the_link_timestamp():
+    """A floating RX line emits BAD_DATA forever; that must not look live.
+
+    recv_match() returns BAD_DATA for unparseable bytes and the telemetry loop
+    applied every non-None message, so updated_at advanced and /api/health
+    reported link: PASS while pixhawk was FAIL and connected was false.
+    """
+    import time
+
+    st = TelemetryStore()
+    stale = time.time() - 60.0
+    st.snap.updated_at = stale
+
+    st.update_from_msg(msg("BAD_DATA", mavmsg=None))
+
+    assert st.snap.updated_at == stale, "noise must not refresh the timestamp"
+    assert st.snap.connected is False
+
+
+def test_health_link_fails_when_only_bad_data_arrived():
+    import time
+
+    from drone.mavlink.health import evaluate
+
+    st = TelemetryStore()
+    st.snap.updated_at = time.time() - 60.0
+    for _ in range(5):
+        st.update_from_msg(msg("BAD_DATA", mavmsg=None))
+
+    cfg = SimpleNamespace(min_satellites=6, gps_required=True,
+                          minimum_battery_percent=30)
+    checks = evaluate(st.snap, cfg, {})["checks"]
+
+    assert checks["pixhawk"] == "FAIL"
+    assert checks["link"] == "FAIL", "BAD_DATA alone must never make link PASS"
+
+
+def test_health_link_passes_on_a_real_message():
+    from drone.mavlink.health import evaluate
+
+    st = TelemetryStore()
+    st.update_from_msg(msg("HEARTBEAT", base_mode=0, custom_mode=0,
+                           autopilot=3, type=2))
+
+    cfg = SimpleNamespace(min_satellites=6, gps_required=True,
+                          minimum_battery_percent=30)
+    checks = evaluate(st.snap, cfg, {})["checks"]
+
+    assert checks["pixhawk"] == "PASS"
+    assert checks["link"] == "PASS"

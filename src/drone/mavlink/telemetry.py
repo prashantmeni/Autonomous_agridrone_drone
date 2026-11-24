@@ -138,6 +138,12 @@ class TelemetryStore:
     def update_from_msg(self, msg) -> None:
         from math import degrees
         t = msg.get_type(); s = self.snap
+        if t == "BAD_DATA":
+            # pymavlink's catch-all for bytes it could not parse. A floating
+            # RX line (nothing driving the FC TX wire) produces these forever,
+            # and applying one would refresh updated_at and make the link
+            # look alive. Noise is not telemetry.
+            return
         try:
             if t == "HEARTBEAT":
                 s.connected = True

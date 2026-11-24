@@ -43,6 +43,17 @@ If `/dev/serial0` is missing, the GPIO UART is still held by Bluetooth — run
 python -m drone.main --config config/development.yaml
 ```
 
+### One-shot hardware check (Pi)
+
+```bash
+./scripts/check_pi_hardware.sh
+```
+
+Read-only: it reports whether libcamera and the kernel see a camera, whether
+`/dev/serial0` is mapped to `ttyAMA0` and held by the service, and what the API
+says about the MAVLink link, then prints a verdict. Safe to run while the drone
+service is live.
+
 ## Common issues
 
 ### No heartbeat on MAVLink
