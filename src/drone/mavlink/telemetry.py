@@ -40,6 +40,21 @@ _SYS_BITS = [
     (0x40000000, "PROPULSION"),
 ]
 
+def _ardupilot_mode_name(mav_type: int, custom_mode: int) -> str:
+    """Name an ArduPilot mode using the table for this vehicle type.
+
+    The numbers differ per vehicle (Copter 5 = LOITER, Plane 10 = AUTO), so a
+    single hard-coded list would mislabel everything but a Copter. Unknown
+    numbers stay raw: MODE_99 is honest, a wrong name is not.
+    """
+    try:
+        from pymavlink.mavutil import mode_mapping_bynumber
+        table = mode_mapping_bynumber(mav_type) or {}
+    except Exception:  # noqa: BLE001 - degrade to the raw number, never a wrong name
+        table = {}
+    return table.get(custom_mode, f"MODE_{custom_mode}")
+
+
 # MAV_ESTIMATOR_STATUS_FLAGS (common.xml). The arithmetic bits are what make an
 # EKF estimate untrustworthy for position/velocity control; the GPS bits describe
 # the GPS solution rather than the filter itself.
@@ -139,8 +154,15 @@ class TelemetryStore:
                         name = f"AUTO/{subs[sub]}"
                     s.mode = name
                 else:
-                    modes = {4: "GUIDED", 3: "AUTO", 5: "LOITER", 6: "RTL", 9: "LAND", 2: "STABILIZE"}
-                    s.mode = modes.get(msg.custom_mode, f"MODE_{msg.custom_mode}")
+                    # ArduPilot (autopilot 3): plain custom_mode numbers, but
+                    # the table depends on the vehicle type reported in the
+                    # same heartbeat. An unidentified autopilot gets the raw
+                    # number rather than a label that may not apply.
+                    if getattr(msg, "autopilot", None) == 3:
+                        s.mode = _ardupilot_mode_name(int(getattr(msg, "type", 0) or 0),
+                                                      msg.custom_mode)
+                    else:
+                        s.mode = f"MODE_{msg.custom_mode}"
             elif t == "GLOBAL_POSITION_INT":
                 s.lat = _finite(msg.lat / 1e7, None)
                 s.lon = _finite(msg.lon / 1e7, None)

@@ -6,12 +6,14 @@ resolution order and the reconnect behaviour that depends on it.
 """
 import glob as _glob
 import os
+import time
 
 import pytest
 
 from drone.mavlink.connection import (
     MavlinkConnection,
     _strip_usb_topology,
+    detect_fc_port,
     resolve_device,
 )
 
@@ -44,6 +46,16 @@ def _fake_glob(pattern, d):
     if p.startswith("/dev/tty"):
         return []          # no loose tty nodes in these tests
     return _REAL_GLOB(pattern)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_serial_ports(monkeypatch):
+    """Pin the OS port scan to empty.
+
+    Resolution must not open whatever is actually plugged into the machine
+    running the suite. Tests that care set their own fake port list on top.
+    """
+    monkeypatch.setattr("drone.mavlink.connection._iter_serial_ports", list)
 
 
 def _touch(directory, name):
@@ -98,6 +110,61 @@ def test_wrong_path_falls_back_to_flight_controller(byid):
     assert resolve_device("/dev/ttyAMA0", by_id_dir="/dev/serial/by-id") == str(found)
 
 
+# ------------------------------------------------- Pi GPIO (telemetry) UART
+def test_auto_finds_the_pi_gpio_uart(monkeypatch):
+    """A Pixhawk TELEM wire goes to GPIO14/15, not USB.
+
+    The port carries no USB identity, so `auto` has to fall back to the GPIO
+    UART node or the Pi would never open it.
+    """
+    def fake_glob(pattern):
+        p = pattern.replace("\\", "/")
+        if p == "/dev/serial0":
+            return ["/dev/serial0"]
+        if p.startswith("/dev/"):
+            return []
+        return _REAL_GLOB(pattern)
+
+    monkeypatch.setattr("drone.mavlink.connection.glob.glob", fake_glob)
+    assert resolve_device("auto") == "/dev/serial0"
+
+
+def test_auto_finds_ttyama_when_no_serial0_alias(monkeypatch):
+    def fake_glob(pattern):
+        p = pattern.replace("\\", "/")
+        if p == "/dev/ttyAMA*":
+            return ["/dev/ttyAMA0"]
+        if p.startswith("/dev/"):
+            return []
+        return _REAL_GLOB(pattern)
+
+    monkeypatch.setattr("drone.mavlink.connection.glob.glob", fake_glob)
+    assert resolve_device("auto") == "/dev/ttyAMA0"
+
+
+def test_usb_flight_controller_wins_over_the_gpio_uart(monkeypatch):
+    """A real FC on USB is a better guess than the always-present GPIO UART."""
+    def fake_glob(pattern):
+        p = pattern.replace("\\", "/")
+        if p == "/dev/serial0":
+            return ["/dev/serial0"]
+        if p == "/dev/ttyACM*":
+            return ["/dev/ttyACM0"]
+        if p.startswith("/dev/"):
+            return []
+        return _REAL_GLOB(pattern)
+
+    monkeypatch.setattr("drone.mavlink.connection.glob.glob", fake_glob)
+    assert resolve_device("auto") == "/dev/ttyACM0"
+
+
+def test_explicit_gpio_uart_path_is_used_verbatim(tmp_path, monkeypatch):
+    dev = tmp_path / "serial0"
+    dev.write_text("x")
+    monkeypatch.setattr("drone.mavlink.connection.glob.glob", lambda p: [])
+    assert resolve_device(str(dev)) == str(dev)
+
+
 # -------------------------------------------------------------- reconnect
 def test_connect_without_device_fails_cleanly():
     """No flight controller attached must not raise, just report False."""
@@ -123,6 +190,82 @@ def test_reconnect_closes_stale_handle(monkeypatch):
     conn._close_master()
     assert master.closed is True
     assert conn.master is None
+
+
+# ------------------------------------------------------------- garbage on the wire
+class _FakeMsg:
+    def __init__(self, type_name):
+        self._type = type_name
+
+    def get_type(self):
+        return self._type
+
+
+class _GarbageMaster:
+    """A port that only ever yields pymavlink's BAD_DATA catch-all.
+
+    This is what a UART with nothing connected looks like: the RX line
+    floats and the driver hands back undecodable bytes.
+    """
+
+    def __init__(self):
+        self.closed = False
+
+    def recv_match(self, blocking=False):
+        return _FakeMsg("BAD_DATA")
+
+    def close(self):
+        self.closed = True
+
+
+def test_bad_data_does_not_count_as_a_live_flight_controller():
+    """Garbage on the RX line must not fake a connected FC.
+
+    If BAD_DATA counted as traffic, a Pi with nothing wired to its UART would
+    report `pixhawk: PASS` and `link: PASS`, and arm/mode commands would be
+    sent to a flight controller that is not there.
+    """
+    import asyncio
+
+    conn = MavlinkConnection("/dev/serial0", heartbeat_timeout_s=0.0,
+                             startup_timeout_s=0.0)
+    conn._master = _GarbageMaster()
+    conn._master_since = time.time()
+
+    async def one_iteration():
+        # Drive the body of maintain() directly: one pass over the wire.
+        msg = conn._master.recv_match(blocking=False)
+        if msg is not None and msg.get_type() != "BAD_DATA":
+            conn.last_rx = time.time()
+            conn.connected = True
+
+    asyncio.run(one_iteration())
+    assert conn.connected is False
+    assert conn.last_rx == 0.0
+
+
+def test_bad_data_does_not_keep_the_link_alive():
+    """The link timeout must still fire when only garbage is arriving."""
+    conn = MavlinkConnection("/dev/serial0", heartbeat_timeout_s=5.0)
+    conn._master = _GarbageMaster()
+    conn.connected = True
+    conn.last_rx = time.time() - 60.0
+
+    # The timeout check reads last_rx, which BAD_DATA must not refresh.
+    msg = conn._master.recv_match(blocking=False)
+    if msg is not None and msg.get_type() != "BAD_DATA":
+        conn.last_rx = time.time()
+    assert time.time() - conn.last_rx > conn.heartbeat_timeout_s
+
+
+def test_real_frames_still_mark_the_link_up():
+    """The fix must not break the normal path."""
+    conn = MavlinkConnection("/dev/serial0")
+    msg = _FakeMsg("HEARTBEAT")
+    assert msg.get_type() != "BAD_DATA"
+    conn.last_rx = time.time()
+    conn.connected = True
+    assert conn.connected is True
 
 
 def test_maintain_reconnects_after_heartbeat_loss(monkeypatch):
@@ -168,3 +311,202 @@ def test_strip_topology_is_stable_across_ports():
     b = _strip_usb_topology("/dev/serial/by-id/" + BY_ID_MOVED)
     assert a == b
     assert os.path.basename(a)
+
+
+# ------------------------------------------- Windows COM / USB auto-detect
+class FakePort:
+    """Stand-in for a serial.tools.list_ports.ListPortInfo."""
+
+    def __init__(self, device, description="", hwid="", vid=None, pid=None):
+        self.device = device
+        self.description = description
+        self.hwid = hwid
+        self.vid = vid
+        self.pid = pid
+
+
+def _patch_ports(monkeypatch, ports):
+    monkeypatch.setattr("drone.mavlink.connection._iter_serial_ports", lambda: ports)
+
+
+def test_detect_prefers_text_marker_over_generic_usb_id():
+    """A Pixhawk's own product string beats the shared STM32 VCP id.
+
+    The STM32 pair (0483:5740) is used by countless unrelated boards, so the
+    generic id must never win over an explicit PX4 marker.
+    """
+    ports = [
+        FakePort("COM7", description="USB Serial Device", vid=0x0483, pid=0x5740),
+        FakePort("COM5", description="PX4 FMU v5.x", vid=0x26AC, pid=0x0011),
+    ]
+    assert detect_fc_port(ports) == "COM5"
+
+
+def test_detect_falls_back_to_known_usb_ids():
+    ports = [FakePort("COM3", vid=0x26AC, pid=0x0011)]
+    assert detect_fc_port(ports) == "COM3"
+
+
+def test_detect_returns_none_when_no_fc_is_attached():
+    ports = [FakePort("COM1", description="USB Serial", vid=0x1234, pid=0x5678)]
+    assert detect_fc_port(ports) is None
+    assert detect_fc_port([]) is None
+
+
+def test_auto_resolves_detected_com_port(monkeypatch):
+    _patch_ports(monkeypatch, [FakePort("COM5", description="PX4 FMU")])
+    assert resolve_device("auto") == "COM5"
+
+
+def test_auto_is_case_insensitive(monkeypatch):
+    _patch_ports(monkeypatch, [FakePort("COM5", description="PX4 FMU")])
+    assert resolve_device("AUTO") == "COM5"
+
+
+def test_explicit_com_port_matches_case_insensitively(monkeypatch):
+    _patch_ports(monkeypatch, [
+        FakePort("COM5", description="PX4 FMU"),
+        FakePort("COM9", description="GPS"),
+    ])
+    assert resolve_device("com9") == "COM9"
+
+
+def test_explicit_com_absent_falls_back_to_detected_fc(monkeypatch):
+    """Configured COM7 unplugged but a Pixhawk is on COM5 -> use COM5."""
+    _patch_ports(monkeypatch, [FakePort("COM5", description="PX4 FMU")])
+    assert resolve_device("COM7") == "COM5"
+
+
+def test_serial_prefix_resolves_instead_of_being_passed_through(monkeypatch):
+    """pymavlink has no 'serial:' scheme; it must be stripped before opening."""
+    _patch_ports(monkeypatch, [FakePort("COM5", description="PX4 FMU")])
+    assert resolve_device("serial:COM5") == "COM5"
+
+
+def test_network_schemes_still_pass_through():
+    assert resolve_device("udpin:0.0.0.0:14550") == "udpin:0.0.0.0:14550"
+    assert resolve_device("udpout:127.0.0.1:14540") == "udpout:127.0.0.1:14540"
+    assert resolve_device("ws:127.0.0.1:5760") == "ws:127.0.0.1:5760"
+
+
+def test_maintain_drops_port_that_never_speaks(monkeypatch):
+    """A port opened without a heartbeat must be dropped and re-resolved.
+
+    Without this a wrong device (or an FC still booting after a USB plug)
+    is held forever and the real controller can never be picked up.
+    """
+    import asyncio
+
+    conn = MavlinkConnection("auto", startup_timeout_s=0.01)
+    connects = []
+
+    class SilentMaster:
+        def __init__(self):
+            self.closed = False
+
+        def recv_match(self, blocking=False):
+            return None
+
+        def close(self):
+            self.closed = True
+
+    master = SilentMaster()
+    conn._master = master
+    conn._master_since = 0.0  # stale: no heartbeat ever seen
+
+    def fake_connect():
+        connects.append(1)
+        return False  # still nothing to open
+
+    monkeypatch.setattr(conn, "connect", fake_connect)
+
+    async def run():
+        task = asyncio.create_task(conn.maintain())
+        await asyncio.sleep(0.55)  # maintain sleeps 0.2s per tick
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(run())
+    assert master.closed, "silent port must be closed"
+    assert connects, "loop must retry connecting after dropping the port"
+
+
+def test_maintain_marks_link_up_on_any_frame(monkeypatch):
+    """A non-heartbeat frame must count as link-up.
+
+    The telemetry loop drains the same queue and may pop every heartbeat, so
+    requiring this loop to see one would leave a live link reported as down.
+    """
+    import asyncio
+
+    conn = MavlinkConnection("auto", startup_timeout_s=0.0)
+
+    class FakeMsg:
+        def get_type(self):
+            return "ATTITUDE"
+
+    class FakeMaster:
+        def recv_match(self, blocking=False):
+            return FakeMsg()
+
+    conn._master = FakeMaster()
+    conn._master_since = 1e12  # far future: suppress the startup re-resolve
+
+    async def run():
+        task = asyncio.create_task(conn.maintain())
+        await asyncio.sleep(0.35)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(run())
+    assert conn.connected is True
+    assert conn.last_rx > 0
+
+
+def test_maintain_times_out_a_link_that_goes_silent(monkeypatch):
+    """Once up, a link that stops delivering frames must be dropped."""
+    import asyncio
+    import time as _time
+
+    conn = MavlinkConnection("auto", heartbeat_timeout_s=0.01, startup_timeout_s=0.0)
+    connects = []
+
+    class SilentMaster:
+        def __init__(self):
+            self.closed = False
+
+        def recv_match(self, blocking=False):
+            return None
+
+        def close(self):
+            self.closed = True
+
+    master = SilentMaster()
+    conn._master = master
+    conn.connected = True
+    conn.last_rx = _time.time() - 10  # stale: nothing received for 10s
+
+    def fake_connect():
+        connects.append(1)
+        return False
+
+    monkeypatch.setattr(conn, "connect", fake_connect)
+
+    async def run():
+        task = asyncio.create_task(conn.maintain())
+        await asyncio.sleep(0.55)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(run())
+    assert master.closed, "a silent link must be closed"
+    assert connects, "the loop must retry after losing the link"

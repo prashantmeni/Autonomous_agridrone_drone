@@ -1,6 +1,8 @@
 environment: simulation
 mavlink:
-  connection: udp://127.0.0.1:14540
+  # pymavlink syntax: udp:<host>:<port> (binds locally; PX4 SITL sends here).
+  # The old "udp://" spelling was never valid pymavlink and failed to resolve.
+  connection: udp:127.0.0.1:14540
   baud: 115200
 telemetry:
   rate_hz: 10

@@ -7,7 +7,13 @@ def evaluate(snap, cfg, pi_stats: dict) -> dict:
     checks["pixhawk"] = "PASS" if snap.connected else "FAIL"
     gps_ok = (snap.gps_fix or 0) >= 3 and snap.satellites >= cfg.min_satellites
     checks["gps"] = "PASS" if gps_ok else ("FAIL" if cfg.gps_required else "WARN")
-    checks["battery"] = "PASS" if snap.battery_remaining_pct is not None and snap.battery_remaining_pct >= cfg.minimum_battery_percent else "FAIL"
+    if snap.battery_remaining_pct is None or snap.battery_remaining_pct < 0:
+        # No battery telemetry at all (e.g. the FC is powered over USB on a
+        # bench). Unknown must not be reported as FAIL.
+        checks["battery"] = "UNKNOWN"
+    else:
+        checks["battery"] = ("PASS" if snap.battery_remaining_pct >= cfg.minimum_battery_percent
+                             else "FAIL")
     checks["ekf"] = "UNKNOWN"  # extended when EKF_STATUS_REPORT parsed
     checks["link"] = "PASS" if time.time() - snap.updated_at < 5 else "FAIL"
     rc_ok, rc_age = snap.rc_status()

@@ -5,10 +5,16 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 class MavlinkConfig(BaseModel):
+    # ``auto`` scans for a flight controller (Windows COM over USB as well as
+    # Linux /dev nodes); an explicit target such as ``COM5`` or
+    # ``udp:127.0.0.1:14540`` is used verbatim.
     connection: str = "/dev/ttyACM0"
     baud: int = 115200
     heartbeat_timeout_s: float = 5.0
     reconnect_delay_s: float = 2.0
+    # Drop a port that opens but never heartbeats within this long and
+    # re-resolve. 0 disables the re-check.
+    startup_timeout_s: float = 15.0
 
 class TelemetryConfig(BaseModel):
     rate_hz: float = 5.0

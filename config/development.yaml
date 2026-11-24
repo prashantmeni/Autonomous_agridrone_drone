@@ -1,14 +1,21 @@
 environment: development
 mavlink:
-  connection: udp://127.0.0.1:14540
+  # auto = find the flight controller on any serial port: a Pixhawk plugged
+  # into this PC over USB (shows up as COM5-style port) as well as Linux
+  # /dev/ttyACM* nodes. Explicit alternatives:
+  #   connection: COM5                   # PC, FC over USB (set the real port)
+  #   connection: udp:127.0.0.1:14540    # PX4 SITL
+  #   MAVLINK_CONNECTION env var overrides this file.
+  connection: auto
   baud: 115200
 telemetry:
   rate_hz: 5
 camera:
-  enabled: false
+  enabled: true
+  device: "0"
 obstacle_avoidance:
-  enabled: false
+  enabled: true
 precision_landing:
-  enabled: false
+  enabled: true
 disease_detection:
-  enabled: false
+  enabled: true

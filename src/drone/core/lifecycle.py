@@ -21,7 +21,8 @@ class DroneApp:
         self.cfg = cfg
         self.db = Database(cfg.database.path)
         self.conn = MavlinkConnection(cfg.mavlink.connection, cfg.mavlink.baud,
-            cfg.mavlink.heartbeat_timeout_s, cfg.mavlink.reconnect_delay_s)
+            cfg.mavlink.heartbeat_timeout_s, cfg.mavlink.reconnect_delay_s,
+            startup_timeout_s=cfg.mavlink.startup_timeout_s)
         self.tstore = TelemetryStore()
         self.recorder = TelemetryRecorder(cfg.telemetry.log_dir, cfg.telemetry.max_log_mb)
         self.fsm = FlightStateMachine()
@@ -74,6 +75,11 @@ class DroneApp:
                         partial(self.conn.master.recv_match, blocking=False))
                     if msg is not None:
                         self.tstore.update_from_msg(msg)
+                # Link truth lives on the connection (it resets on loss); the
+                # store's flag latches on the first heartbeat and would keep
+                # reporting connected=True through an outage, misleading
+                # preflight, failsafe and the dashboard.
+                self.tstore.snap.connected = self.conn.connected
                 snap = self.tstore.snap.to_dict()
                 snap["fsm_state"] = self.fsm.state.value
                 self.recorder.record(snap)

@@ -1,4 +1,8 @@
-"""MAVLink connection with reconnect. Supports serial/udp/tcp. Never hard-codes device."""
+"""MAVLink connection with reconnect. Supports serial/udp/tcp. Never hard-codes device.
+
+On a PC the flight controller arrives as a USB virtual COM port; ``auto`` (or an
+explicit ``COM5``) resolves it by USB identity so the link survives replugging.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -14,6 +18,61 @@ log = logging.getLogger("drone.mavlink")
 # Substrings that identify a flight controller's USB-serial node. Checked in
 # order against /dev/serial/by-id entries when the configured device is absent.
 _FC_MARKERS = ("3D_Robotics", "PX4", "PX4_FMU", "ArduPilot", "APM", "FMU")
+
+# pymavlink understands these prefixes as network endpoints; anything else is
+# opened as a serial device (and would be given the baud rate).
+_NET_PREFIXES = (
+    "udp:", "udpin:", "udpout:", "udpbcast:", "tcp:", "tcpin:",
+    "uds:", "unix:", "ws:", "wss:", "wsserver:", "mcast:",
+)
+
+# Text a flight controller exposes in its port description/hwid (Windows shows
+# e.g. "PX4 FMU v5.x" / "VID_26AC&PID_0011"; Linux shows the product string).
+_FC_NAME_MARKERS = (
+    "px4", "pixhawk", "ardupilot", "fmu", "cuav", "cubepilot", "cube", "holybro",
+)
+
+# Known FC USB vendor:product pairs, used when the text gives nothing away.
+# STM32's VCP (0483:5740) is shared by many Pixhawk-compatible boards.
+_FC_USB_IDS = {
+    (0x26AC, 0x0011), (0x26AC, 0x0012), (0x26AC, 0x0001),  # 3D Robotics / Pixhawk
+    (0x2DAE, 0x1001), (0x2DAE, 0x1002),                   # CubePilot Cube
+    (0x0483, 0x5740),                                     # STM32 virtual COM port
+}
+
+
+def _iter_serial_ports() -> list[Any]:
+    """Every serial port the OS reports. Never raises (pyserial may be absent)."""
+    try:
+        from serial.tools import list_ports
+        return list(list_ports.comports())
+    except Exception:  # noqa: BLE001 - no ports is a valid answer
+        return []
+
+
+def detect_fc_port(ports: list[Any] | None = None) -> str | None:
+    """Identify a flight controller among attached serial ports.
+
+    Text markers win over USB ids: a Pixhawk's own product string is a
+    stronger signal than a generic STM32 VCP pair shared with unrelated
+    boards. Returns the device string (``COM5`` on Windows) or ``None``.
+    """
+    if ports is None:
+        ports = _iter_serial_ports()
+    for p in ports:
+        text = f"{getattr(p, 'description', '')} {getattr(p, 'hwid', '')}".lower()
+        if any(marker in text for marker in _FC_NAME_MARKERS):
+            return p.device
+    for p in ports:
+        vid, pid = getattr(p, "vid", None), getattr(p, "pid", None)
+        if vid is not None and (vid, pid) in _FC_USB_IDS:
+            return p.device
+    return None
+
+
+def _is_com_port(name: str) -> bool:
+    """True for an explicit Windows-style ``COM<n>`` spelling."""
+    return len(name) > 3 and name[:3].upper() == "COM" and name[3:].isdigit()
 
 
 def _strip_usb_topology(name: str) -> str:
@@ -37,22 +96,49 @@ def resolve_device(configured: str, by_id_dir: str = "/dev/serial/by-id") -> str
     """Find the device to open for MAVLink, tolerating USB port changes.
 
     Resolution order:
-      1. the configured path verbatim, when it exists;
-      2. any by-id entry sharing the configured name's stable prefix (same
+      1. ``auto``: any port that identifies as a flight controller (Windows
+         COM as well as Linux USB), then the generic chain below;
+      2. network targets (``udp:``, ``tcp:``, ``udpin:`` ...) verbatim;
+      3. ``serial:`` prefix stripped, then the concrete device below;
+      4. an explicit ``COM<n>``, matched case-insensitively, when present;
+      5. the configured path verbatim, when it exists;
+      6. any by-id entry sharing the configured name's stable prefix (same
          flight controller, different USB port);
-      3. any by-id entry that looks like a flight controller;
-      4. ``/dev/ttyACM*`` then ``/dev/ttyUSB*``.
+      7. any by-id entry that looks like a flight controller;
+      8. ``/dev/ttyACM*`` then ``/dev/ttyUSB*``;
+      9. on Windows (no /dev nodes at all), a USB scan for an FC.
 
     Returns ``None`` when nothing is plugged in. Never raises.
     """
-    if configured.startswith(("udp:", "tcp:", "serial:")):
-        return configured
+    cfg = (configured or "").strip()
 
-    if configured and os.path.exists(configured):
-        return configured
+    if cfg.lower() == "auto":
+        port = detect_fc_port()
+        if port:
+            return port
+        cfg = ""  # nothing identified yet: fall through to the generic chain
 
-    if configured.startswith(by_id_dir.rstrip("/") + "/"):
-        prefix = _strip_usb_topology(configured)
+    if cfg.startswith(_NET_PREFIXES):
+        return cfg
+
+    if cfg.startswith("serial:"):
+        cfg = cfg[7:].strip()
+
+    if _is_com_port(cfg):
+        ports = _iter_serial_ports()
+        for p in ports:
+            if p.device.upper() == cfg.upper():
+                return p.device
+        # The asked-for COM port is absent (unplugged / other COM number):
+        # fall back to any detected flight controller, the same tolerance the
+        # Linux chain has for a wrong /dev path.
+        return detect_fc_port(ports)
+
+    if cfg and os.path.exists(cfg):
+        return cfg
+
+    if cfg.startswith(by_id_dir.rstrip("/") + "/"):
+        prefix = _strip_usb_topology(cfg)
         matches = sorted(glob.glob(os.path.join(by_id_dir, prefix + "*")))
         if matches:
             return matches[0]
@@ -69,19 +155,47 @@ def resolve_device(configured: str, by_id_dir: str = "/dev/serial/by-id") -> str
         matches = sorted(glob.glob(pattern))
         if matches:
             return matches[0]
+
+    # The Pi's 40-pin GPIO UART (GPIO14 TX / GPIO15 RX), which is how a
+    # Pixhawk's TELEMETRY port is usually wired to a Pi: no USB adapter in
+    # between, so nothing identifies the port by name. `/dev/serial0` is the
+    # stable alias for it (it points at /dev/ttyAMA0 on a Pi 4 once
+    # `dtoverlay=miniuart-bt` has moved Bluetooth off the PL011).
+    for pattern in ("/dev/serial0", "/dev/ttyAMA*"):
+        matches = sorted(glob.glob(pattern))
+        if matches:
+            return matches[0]
+
+    # Windows has no /dev nodes, so an unresolved path ends in the USB scan.
+    if os.name == "nt":
+        return detect_fc_port()
     return None
 
 
 class MavlinkConnection:
     def __init__(self, connection_string: str, baud: int = 115200,
-                 heartbeat_timeout_s: float = 5.0, reconnect_delay_s: float = 2.0):
+                 heartbeat_timeout_s: float = 5.0, reconnect_delay_s: float = 2.0,
+                 startup_timeout_s: float = 15.0):
         self.connection_string = connection_string
         self.baud = baud
         self.heartbeat_timeout_s = heartbeat_timeout_s
         self.reconnect_delay_s = reconnect_delay_s
+        # A port that opens but never speaks (wrong device, FC still booting)
+        # must be dropped and re-resolved instead of being held forever.
+        self.startup_timeout_s = startup_timeout_s
         self._master: Any = None
+        self._master_since = 0.0
         self.connected = False
         self.last_heartbeat = 0.0
+        # Time of the last frame of any kind seen from the FC. Link-loss
+        # detection uses this rather than last_heartbeat: heartbeats are only
+        # 1 Hz and the telemetry loop drains the same queue, so waiting for a
+        # heartbeat this particular loop happens to pop makes the timeout flappy.
+        self.last_rx = 0.0
+        # MAV_AUTOPILOT id from the last HEARTBEAT (3=ArduPilot, 12=PX4).
+        # None until the first heartbeat arrives; set_mode falls back to PX4
+        # packing then, and a reconnect clears it so the next board re-declares.
+        self.autopilot: int | None = None
         self._cmd_seq = 0
         self._routers: list[tuple[str, Any]] = []
         self.px4_status: deque = deque(maxlen=20)  # (ts, text) — PX4 STATUSTEXT history
@@ -112,18 +226,21 @@ class MavlinkConnection:
         from pymavlink import mavutil
         device = resolve_device(self.connection_string)
         if device is None:
-            log.warning("MAVLink: no flight controller found (configured %s)", self.connection_string)
+            ports = ", ".join(p.device for p in _iter_serial_ports()) or "none"
+            log.warning("MAVLink: no flight controller found (configured %s); serial ports: %s",
+                        self.connection_string, ports)
             self._last_resolved = None
             return False
         if device != self.connection_string:
             log.info("MAVLink: using %s (configured %s)", device, self.connection_string)
         self._last_resolved = device
         try:
-            if device.startswith(("udp:", "tcp:")):
+            if device.startswith(_NET_PREFIXES):
                 self._master = mavutil.mavlink_connection(device)
             else:
                 self._master = mavutil.mavlink_connection(device, baud=self.baud)
             self._install_status_logger()
+            self._master_since = time.time()
             log.info(f"MAVLink connecting: {device}")
             return True
         except Exception as e:
@@ -139,6 +256,9 @@ class MavlinkConnection:
         """
         master, self._master = self._master, None
         self.connected = False
+        self._master_since = 0.0
+        self.last_rx = 0.0
+        self.autopilot = None
         if master is None:
             return
         for attr in ("close",):
@@ -166,6 +286,14 @@ class MavlinkConnection:
                 mtype = m.get_type()
             except Exception:
                 return
+            if mtype == "HEARTBEAT":
+                # Which mode encoding this board speaks is declared by its
+                # autopilot id. Capturing it here (the hook fires for every
+                # frame, whichever loop drains the link) lets set_mode pick
+                # the right encoding instead of guessing PX4 and being ignored.
+                ap = getattr(m, "autopilot", None)
+                if ap is not None:
+                    self.autopilot = ap
             if mtype == "STATUSTEXT":
                 try:
                     text = str(m.text).rstrip("\x00")
@@ -184,11 +312,17 @@ class MavlinkConnection:
         hooks.append(hook)
 
     def wait_heartbeat(self, timeout: float = 10.0) -> bool:
+        if self._master is None:
+            return False  # nothing opened (no FC attached) — not an error
         try:
             m = self._master.wait_heartbeat(timeout=timeout)
             if m is not None:
                 self.connected = True
                 self.last_heartbeat = time.time()
+                self.last_rx = self.last_heartbeat
+                ap = getattr(m, "autopilot", None)
+                if ap is not None:
+                    self.autopilot = ap
                 return True
         except Exception as e:
             log.error(f"heartbeat wait failed: {e}")
@@ -207,14 +341,40 @@ class MavlinkConnection:
                 continue
             try:
                 msg = self._master.recv_match(blocking=False)
-                if msg is not None and msg.get_type() == "HEARTBEAT":
-                    self.last_heartbeat = time.time()
-                    if not self.connected:
+                if msg is not None and msg.get_type() != "BAD_DATA":
+                    # ANY real frame from the FC proves the link is up;
+                    # heartbeats are only 1 Hz and the telemetry loop drains
+                    # the same queue, so requiring a heartbeat this loop
+                    # happens to pop would both miss restorations and
+                    # false-trigger losses.
+                    #
+                    # BAD_DATA is pymavlink's catch-all for bytes it could
+                    # not decode. On a UART with nothing connected the RX line
+                    # floats and produces it constantly, so counting it as
+                    # traffic would make a missing flight controller look
+                    # alive: the health check would pass and arm/mode commands
+                    # would be sent to nobody.
+                    now = time.time()
+                    self.last_rx = now
+                    if msg.get_type() == "HEARTBEAT":
+                        self.last_heartbeat = now
+                        if not self.connected:
+                            self.connected = True
+                            log.info("MAVLink heartbeat restored - resynchronizing telemetry")
+                    elif not self.connected:
                         self.connected = True
-                        log.info("MAVLink heartbeat restored - resynchronizing telemetry")
-                if self.connected and time.time() - self.last_heartbeat > self.heartbeat_timeout_s:
+                if self.connected and time.time() - self.last_rx > self.heartbeat_timeout_s:
                     self._close_master()
-                    log.warning("MAVLINK_RECONNECTING: heartbeat lost")
+                    log.warning("MAVLINK_RECONNECTING: link lost (no frames for %.0fs)",
+                                self.heartbeat_timeout_s)
+                if (self.startup_timeout_s > 0 and not self.connected
+                        and time.time() - self._master_since > self.startup_timeout_s):
+                    # Opened a port that never spoke (FC still booting after a
+                    # USB plug, or the wrong device): drop it and re-resolve so
+                    # a later plug-in of the real controller is picked up.
+                    self._close_master()
+                    log.warning("MAVLink: no heartbeat after %.0fs - re-resolving device",
+                                self.startup_timeout_s)
             except Exception as e:
                 log.error(f"MAVLink loop error: {e}")
                 self._close_master()

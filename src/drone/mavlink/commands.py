@@ -116,10 +116,55 @@ def rtl(conn) -> bool:
 def land(conn) -> bool:
     return _cmd(conn, 21)[0]
 
+# PX4-flavoured operator names -> ArduPilot mode names. The dashboard and the
+# autonomy layer speak PX4 vocabulary (HOLD, POSCTL, ALTCTL); ArduPilot spells
+# the same behaviours differently and has no sub-modes.
+_ARDUPILOT_ALIASES = {
+    "HOLD": "LOITER", "POSCTL": "POSHOLD", "POSITION": "POSHOLD",
+    "ALTCTL": "ALT_HOLD", "ALTITUDE": "ALT_HOLD",
+    "STABILIZED": "STABILIZE", "MISSION": "AUTO",
+}
+
+
+def _set_mode_ardupilot(conn, mode: str, key: str) -> bool:
+    """ArduPilot: custom_mode is the plain number from the vehicle's own table.
+
+    The table comes from mode_mapping(), which pymavlink picks from the
+    heartbeat's vehicle type, so a Copter, Plane or Rover each get their real
+    numbers instead of one hard-coded list that would only fit a Copter.
+    """
+    from pymavlink import mavutil
+    mapping = conn.master.mode_mapping()
+    if not mapping:
+        log.error(f"SET_MODE {mode} rejected: vehicle reported no mode table")
+        return False
+    # "AUTO/MISSION" (PX4 spelling) identifies itself by the sub-mode; the
+    # alias table then translates it to what ArduPilot calls it.
+    want = key.split("/", 1)[-1] if "/" in key else key
+    want = _ARDUPILOT_ALIASES.get(want, want)
+    if want not in mapping:
+        log.error(f"SET_MODE {mode} rejected: no ArduPilot mode {want!r} "
+                  f"(available: {', '.join(sorted(mapping))})")
+        return False
+    custom = mapping[want]
+    conn.master.mav.set_mode_send(conn.target_system,
+                                  mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
+                                  custom)
+    log.info(f"SET_MODE {mode} -> ArduPilot {want} (custom_mode={custom})")
+    return True
+
+
 def set_mode(conn, mode: str) -> bool:
     from pymavlink import mavutil
     if conn.master is None or not conn.connected:
         log.error("mode rejected: MAVLink not connected"); return False
+    key = (mode or "").strip().upper().replace(" ", "").replace("-", "")
+    # The heartbeat declares which encoding the board understands: ArduPilot
+    # numbers its modes plainly, PX4 packs main/sub into a 32-bit word. Sending
+    # the wrong one is silently ignored by the flight controller, so branch on
+    # what the board actually is rather than assuming PX4.
+    if getattr(conn, "autopilot", None) == mavutil.mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA:
+        return _set_mode_ardupilot(conn, mode, key)
     # PX4 custom-mode layout (inverse of our telemetry decoder):
     #   custom_mode = (sub << 24) | (main << 16)
     main_modes = {"MANUAL": 1, "ALTCTL": 2, "POSCTL": 3, "AUTO": 4,
@@ -134,7 +179,6 @@ def set_mode(conn, mode: str) -> bool:
                "RTL": (4, 5), "LAND": (4, 6), "TAKEOFF": (4, 2), "READY": (4, 1),
                "ACRO": (5, 0), "OFFBOARD": (6, 0), "MANUAL": (1, 0),
                "RATTITUDE": (8, 0), "FOLLOW_TARGET": (4, 8), "PRECLAND": (4, 9)}
-    key = (mode or "").strip().upper().replace(" ", "").replace("-", "")
     custom = None
     if "/" in key:
         main_name, sub_name = key.split("/", 1)

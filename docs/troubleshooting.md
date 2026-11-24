@@ -27,6 +27,16 @@ ls -l /dev/ttyACM*
 dmesg | grep ttyACM
 ```
 
+For a Pixhawk TELEM wire on the Pi's GPIO UART:
+
+```bash
+ls -l /dev/serial0 /dev/ttyAMA0
+```
+
+If `/dev/serial0` is missing, the GPIO UART is still held by Bluetooth — run
+`sudo ./scripts/enable_pi_uart.sh` and reboot. See
+[docs/mavlink.md](mavlink.md#raspberry-pi-over-the-gpio-uart-telemetry-wire).
+
 ### Local service start
 
 ```bash
@@ -42,7 +52,13 @@ Possible causes:
 - wrong serial device path
 - wrong baud rate
 - PX4 not running or not connected
-- SITL not running on `udp://127.0.0.1:14540`
+- SITL not running on `udp:127.0.0.1:14540`
+- **on the Pi with a TELEM wire**: nothing connected to GPIO15 (RXD, physical
+  pin 10), so the line floats and the port only ever produces `BAD_DATA`
+  noise — or, if the FC is wired to GPIO8/GPIO10 (pins 24/19) instead, the
+  port stays completely silent. Either way the link monitor reports
+  `connected: false`, which is correct. Check the wiring
+  (FC TX -> Pi pin 10, FC RX -> Pi pin 8, GND) and that the FC is powered.
 
 ### API not responding
 
