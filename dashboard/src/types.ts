@@ -43,6 +43,13 @@ export interface HealthReport {
   fsm: string;
   status: string;
   checks: Record<string, string>;
+  /** Companion-computer (Raspberry Pi) measurements behind the pi_* checks. */
+  pi?: {
+    cpu_pct: number;
+    ram_pct: number;
+    disk_free_pct: number;
+    temp_c: number;
+  };
 }
 
 export interface CameraStatus {

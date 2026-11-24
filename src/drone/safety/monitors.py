@@ -15,9 +15,9 @@ class CpuMonitor:
         from ..telemetry.metrics import pi_stats
         s = pi_stats()
         issues = []
-        if s["cpu_pct"] > 90: issues.append("CPU_OVERLOAD")
-        if s["temp_c"] > 75: issues.append("PI_OVERHEAT")
-        if s["disk_free_pct"] < 10: issues.append("DISK_LOW")
+        if s.get("cpu_pct") is not None and s["cpu_pct"] > 90: issues.append("CPU_OVERLOAD")
+        if s.get("temp_c") is not None and s["temp_c"] > 75: issues.append("PI_OVERHEAT")
+        if s.get("disk_free_pct") is not None and s["disk_free_pct"] < 10: issues.append("DISK_LOW")
         return {"stats": s, "issues": issues}
 class TemperatureMonitor(CpuMonitor): pass
 class EmergencyHandler:

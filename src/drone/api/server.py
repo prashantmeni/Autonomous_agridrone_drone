@@ -95,8 +95,14 @@ def create_app(drone_app) -> FastAPI:
         from ..telemetry.metrics import pi_stats
         from ..mavlink.health import evaluate
         snap = drone_app.tstore.snap
+        stats = pi_stats()
+        # The dashboard renders the companion computer's CPU, temperature and
+        # disk from this response, so the numbers themselves have to travel
+        # with the PASS/FAIL checks - a check without the value behind it
+        # shows up as "Companion stats unavailable".
         return {"environment": drone_app.cfg.environment, "fsm": drone_app.fsm.state.value,
-                **evaluate(snap, drone_app.cfg.safety, pi_stats())}
+                "pi": stats,
+                **evaluate(snap, drone_app.cfg.safety, stats)}
 
     @app.get("/api/drone/status")
     async def status():

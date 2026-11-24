@@ -23,9 +23,14 @@ def evaluate(snap, cfg, pi_stats: dict) -> dict:
         checks["rc"] = "UNKNOWN"  # no RC stream seen yet (MAVLink-control setups have none)
     else:
         checks["rc"] = "WARN"  # receiver seen before but signal stale
-    checks["pi_cpu"] = "PASS" if pi_stats.get("cpu_pct", 0) < 90 else "FAIL"
-    checks["pi_temp"] = "PASS" if pi_stats.get("temp_c", 0) < 75 else "FAIL"
-    checks["pi_disk"] = "PASS" if pi_stats.get("disk_free_pct", 100) > 10 else "FAIL"
+    # A companion metric that could not be read is UNKNOWN, not PASS: an
+    # unreadable CPU or temperature sensor must not be reported as healthy.
+    cpu = pi_stats.get("cpu_pct")
+    checks["pi_cpu"] = "UNKNOWN" if cpu is None else ("PASS" if cpu < 90 else "FAIL")
+    temp = pi_stats.get("temp_c")
+    checks["pi_temp"] = "UNKNOWN" if temp is None else ("PASS" if temp < 75 else "FAIL")
+    disk = pi_stats.get("disk_free_pct")
+    checks["pi_disk"] = "UNKNOWN" if disk is None else ("PASS" if disk > 10 else "FAIL")
     required = [checks["pixhawk"], checks["battery"]]
     if cfg.gps_required: required.append(checks["gps"])
     status = "READY" if all(v == "PASS" for v in required) else "DEGRADED"
