@@ -102,7 +102,8 @@ def create_app(drone_app) -> FastAPI:
         # shows up as "Companion stats unavailable".
         return {"environment": drone_app.cfg.environment, "fsm": drone_app.fsm.state.value,
                 "pi": stats,
-                **evaluate(snap, drone_app.cfg.safety, stats)}
+                **evaluate(snap, drone_app.cfg.safety, stats,
+                           drone_app.cfg.mavlink.heartbeat_timeout_s)}
 
     @app.get("/api/drone/status")
     async def status():
@@ -244,10 +245,15 @@ def create_app(drone_app) -> FastAPI:
 
     @app.get("/api/camera/snapshot")
     async def camera_snapshot():
+        import asyncio
         from ..runtime import get_services
         svc = get_services(drone_app)
         svc.start()
-        jpeg = svc.camera.snapshot()
+        # snapshot() waits for the capture thread and can block for seconds
+        # when the sensor stalls. Running it in a worker thread keeps one
+        # stuck camera from freezing every other endpoint (and the MJPEG
+        # stream) on the event loop.
+        jpeg = await asyncio.to_thread(svc.camera.snapshot)
         if not jpeg:
             raise HTTPException(503, "CAMERA_UNAVAILABLE")
         return Response(content=jpeg, media_type="image/jpeg")
@@ -465,6 +471,7 @@ def create_app(drone_app) -> FastAPI:
                               tiled: str | None = Form(default=None),
                               _=Depends(guard)):
         """Classify a frame from the camera, or an uploaded still image."""
+        import asyncio
         from ..runtime import get_services
         from ..perception import crop_ai
 
@@ -510,7 +517,8 @@ def create_app(drone_app) -> FastAPI:
             raise HTTPException(500, f"could not read frame: {e}")
 
         try:
-            result = crop_ai.analyze(
+            result = await asyncio.to_thread(
+                crop_ai.analyze,
                 frame, cfg.model_path, cfg.confidence_threshold,
                 source=source, image_path=image_path,
                 high_threshold=cfg.confidence_high,

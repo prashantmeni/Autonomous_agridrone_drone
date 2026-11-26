@@ -49,6 +49,12 @@ export interface HealthReport {
     ram_pct: number;
     disk_free_pct: number;
     temp_c: number;
+    /** Under-voltage right now: the 5 V rail cannot supply the Pi's peak current. */
+    undervoltage?: boolean | null;
+    /** Under-voltage happened at some point since this boot. */
+    undervoltage_since_boot?: boolean | null;
+    /** The clock has been throttled at some point since this boot. */
+    throttled_since_boot?: boolean | null;
   };
 }
 

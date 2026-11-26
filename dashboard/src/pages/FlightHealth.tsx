@@ -57,6 +57,10 @@ const [report, setReport] = useState<PreflightReport | null>(null);
   const cpuPct = healthData?.pi?.cpu_pct;
   const tempC = healthData?.pi?.temp_c;
   const diskFree = healthData?.pi?.disk_free_pct;
+  // pi_power: the 5 V rail cannot supply the Pi's peak current. A sagging
+  // rail stalls the whole board - the camera freezes, the API goes quiet and
+  // the Pi can reset itself.
+  const powerState: string = healthData?.checks?.pi_power ?? "UNKNOWN";
 
   const statusColor = { ok: "#10b981", warn: "#f59e0b", error: "#ef4444" };
   const statusBg = { ok: "rgba(16, 185, 129, 0.1)", warn: "rgba(245, 158, 11, 0.1)", error: "rgba(239, 68, 68, 0.1)" };
@@ -109,6 +113,20 @@ const [report, setReport] = useState<PreflightReport | null>(null);
       label: "Storage", value: diskFree != null ? `${diskFree}%` : "—", unit: diskFree != null ? "Free" : "no data",
       sub: diskFree == null ? "Companion stats unavailable" : diskFree > 20 ? "Adequate logging capacity" : "Low — clear old logs",
       status: diskFree == null ? "warn" : diskFree < 10 ? "error" : diskFree < 20 ? "warn" : "ok", pct: diskFree, icon: <HardDrive size={22} />,
+    },
+    {
+      label: "Power Rail",
+      value: powerState === "FAIL" ? "UNDERVOLTAGE" : powerState === "WARN" ? "SAGGED" : powerState === "UNKNOWN" ? "—" : "STABLE",
+      unit: powerState === "PASS" ? "5 V rail" : "no data",
+      sub: powerState === "FAIL"
+        ? "UNDERVOLTAGE NOW — the Pi stalls, the camera freezes and the board can reset. Use a 5.1 V / 3 A supply."
+        : powerState === "WARN"
+          ? "The 5 V rail sagged earlier in this boot — brownouts freeze the live view and can reset the Pi."
+          : powerState === "UNKNOWN"
+            ? "Power state unavailable"
+            : "5 V rail stable",
+      status: powerState === "FAIL" ? "error" : powerState === "WARN" ? "warn" : powerState === "UNKNOWN" ? "warn" : "ok",
+      icon: <Zap size={22} />,
     },
   ];
 

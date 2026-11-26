@@ -122,10 +122,36 @@ def test_health_link_passes_on_a_real_message():
     st = TelemetryStore()
     st.update_from_msg(msg("HEARTBEAT", base_mode=0, custom_mode=0,
                            autopilot=3, type=2))
-
     cfg = SimpleNamespace(min_satellites=6, gps_required=True,
                           minimum_battery_percent=30)
     checks = evaluate(st.snap, cfg, {})["checks"]
 
     assert checks["pixhawk"] == "PASS"
     assert checks["link"] == "PASS"
+
+
+def test_health_link_follows_the_connection_frame_clock():
+    """The link check must use the link's own clock, not the parse time.
+
+    The snapshot only advances when a message was parsed into it, and the
+    message queue is shared with the command helpers. A live link can
+    therefore look stale - which is exactly how a healthy flight controller
+    gets reported as a lost link every few seconds.
+    """
+    from drone.mavlink.health import evaluate
+
+    cfg = SimpleNamespace(min_satellites=6, gps_required=True,
+                          minimum_battery_percent=30)
+    st = TelemetryStore()
+    st.snap.connected = True
+
+    # No frame has ever arrived: the link is not up.
+    assert evaluate(st.snap, cfg, {})["checks"]["link"] == "FAIL"
+
+    # A frame arrived 1 s ago on a 15 s link: healthy.
+    st.snap.link_age_s = 1.0
+    assert evaluate(st.snap, cfg, {}, link_timeout_s=15.0)["checks"]["link"] == "PASS"
+
+    # The last frame is 40 s old: the link is gone.
+    st.snap.link_age_s = 40.0
+    assert evaluate(st.snap, cfg, {}, link_timeout_s=15.0)["checks"]["link"] == "FAIL"

@@ -10,7 +10,10 @@ class MavlinkConfig(BaseModel):
     # ``udp:127.0.0.1:14540`` is used verbatim.
     connection: str = "/dev/ttyACM0"
     baud: int = 115200
-    heartbeat_timeout_s: float = 5.0
+    # A telemetry radio link is slow: the flight controller may only manage a
+    # heartbeat every few seconds over a 57600 baud serial line. Five seconds
+    # is too tight for that and reports a healthy link as lost.
+    heartbeat_timeout_s: float = 15.0
     reconnect_delay_s: float = 2.0
     # Drop a port that opens but never heartbeats within this long and
     # re-resolve. 0 disables the re-check.

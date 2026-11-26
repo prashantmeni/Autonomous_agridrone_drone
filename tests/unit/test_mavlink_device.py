@@ -192,6 +192,148 @@ def test_reconnect_closes_stale_handle(monkeypatch):
     assert conn.master is None
 
 
+# -------------------------------------------------------------- baud probe
+class _HeartbeatMaster:
+    """A port that answers only at one baud rate."""
+
+    def __init__(self, baud, answer_baud):
+        self.baud = baud
+        self.answer_baud = answer_baud
+        self.closed = False
+        self.message_hooks = []
+
+    def wait_heartbeat(self, blocking=True, timeout=None):
+        if self.baud == self.answer_baud:
+            return _FakeMsg("HEARTBEAT")
+        return None
+
+    def recv_match(self, blocking=False):
+        return None
+
+    def close(self):
+        self.closed = True
+
+
+def test_probe_finds_the_baud_the_flight_controller_answers_on(monkeypatch):
+    """A TELEM port left at 57600 must not look like a missing wire.
+
+    The Pixhawk on this bench transmits at 57600 while the configuration says
+    115200. Both cases produce a silent port, and the difference between a
+    wiring fault and a baud mismatch is invisible from the outside - so the
+    connection has to try the common rates itself.
+    """
+    import sys
+    import types
+
+    opened = []
+
+    def fake_mavlink_connection(device, baud=115200):
+        opened.append(baud)
+        return _HeartbeatMaster(baud, 57600)
+
+    fake_mavutil = types.SimpleNamespace(
+        mavlink_connection=fake_mavlink_connection)
+    monkeypatch.setitem(sys.modules, "pymavlink", types.SimpleNamespace(mavutil=fake_mavutil))
+    monkeypatch.setitem(sys.modules, "pymavlink.mavutil", fake_mavutil)
+    monkeypatch.setattr("drone.mavlink.connection.resolve_device", lambda c: "/dev/serial0")
+    monkeypatch.setattr(MavlinkConnection, "BAUD_PROBE_S", 0.01)
+
+    conn = MavlinkConnection("/dev/serial0", baud=115200)
+    assert conn.connect() is True
+    assert conn.baud == 57600, "the working baud must be adopted"
+    assert opened[0] == 115200, "the configured baud is tried first"
+    assert 57600 in opened, "the common telemetry rates are probed"
+
+
+def test_probe_keeps_the_configured_baud_when_it_answers(monkeypatch):
+    import sys
+    import types
+
+    opened = []
+
+    def fake_mavlink_connection(device, baud=115200):
+        opened.append(baud)
+        return _HeartbeatMaster(baud, 115200)
+
+    fake_mavutil = types.SimpleNamespace(
+        mavlink_connection=fake_mavlink_connection)
+    monkeypatch.setitem(sys.modules, "pymavlink", types.SimpleNamespace(mavutil=fake_mavutil))
+    monkeypatch.setitem(sys.modules, "pymavlink.mavutil", fake_mavutil)
+    monkeypatch.setattr("drone.mavlink.connection.resolve_device", lambda c: "/dev/serial0")
+    monkeypatch.setattr(MavlinkConnection, "BAUD_PROBE_S", 0.01)
+
+    conn = MavlinkConnection("/dev/serial0", baud=115200)
+    assert conn.connect() is True
+    assert conn.baud == 115200
+    assert opened == [115200], "a working configured baud must not be re-probed"
+
+
+def test_probe_gives_up_when_nothing_answers(monkeypatch):
+    """No answer on any baud must report False, not raise."""
+    import sys
+    import types
+
+    def fake_mavlink_connection(device, baud=115200):
+        return _HeartbeatMaster(baud, -1)
+
+    fake_mavutil = types.SimpleNamespace(
+        mavlink_connection=fake_mavlink_connection)
+    monkeypatch.setitem(sys.modules, "pymavlink", types.SimpleNamespace(mavutil=fake_mavutil))
+    monkeypatch.setitem(sys.modules, "pymavlink.mavutil", fake_mavutil)
+    monkeypatch.setattr("drone.mavlink.connection.resolve_device", lambda c: "/dev/serial0")
+    monkeypatch.setattr(MavlinkConnection, "BAUD_PROBE_S", 0.01)
+
+    conn = MavlinkConnection("/dev/serial0", baud=115200)
+    assert conn.connect() is False
+    assert conn.master is None
+
+
+def test_the_port_is_not_considered_stale_while_the_probe_runs(monkeypatch):
+    """The reconnect loop must not close the port in the middle of a sweep.
+
+    _master_since was left at 0 while the baud probe ran, so the startup
+    timeout looked expired and the port was dropped before the sweep could
+    reach the baud the flight controller actually uses.
+    """
+    import sys
+    import types
+
+    def fake_mavlink_connection(device, baud=115200):
+        return _HeartbeatMaster(baud, 57600)
+
+    fake_mavutil = types.SimpleNamespace(
+        mavlink_connection=fake_mavlink_connection)
+    monkeypatch.setitem(sys.modules, "pymavlink", types.SimpleNamespace(mavutil=fake_mavutil))
+    monkeypatch.setitem(sys.modules, "pymavlink.mavutil", fake_mavutil)
+    monkeypatch.setattr("drone.mavlink.connection.resolve_device", lambda c: "/dev/serial0")
+    monkeypatch.setattr(MavlinkConnection, "BAUD_PROBE_S", 0.01)
+
+    conn = MavlinkConnection("/dev/serial0", baud=115200)
+    conn.connect()
+    assert conn._master_since > 0, "the open time must be recorded"
+
+
+def test_any_real_frame_refreshes_the_link_timestamp():
+    """The link monitor must not call a healthy link lost.
+
+    The telemetry loop and the reconnect loop drain the same queue, so the
+    reconnect loop often sees no frames of its own. The message hook fires for
+    every frame, whichever loop takes it, and is what keeps the link alive.
+    """
+    conn = MavlinkConnection("/dev/serial0")
+    conn._master = _HeartbeatMaster(57600, 57600)
+    conn._install_status_logger()
+
+    conn.last_rx = 0.0
+    hook = conn._master.message_hooks[-1]
+    hook(_FakeMsg("ATTITUDE"))
+    assert conn.last_rx > 0, "a real frame must refresh the link timestamp"
+
+    conn.last_rx = 123.0
+    hook(_FakeMsg("BAD_DATA"))
+    assert conn.last_rx == 123.0, "noise must not count as traffic"
+
+
 # ------------------------------------------------------------- garbage on the wire
 class _FakeMsg:
     def __init__(self, type_name):
@@ -439,6 +581,9 @@ def test_maintain_marks_link_up_on_any_frame(monkeypatch):
 
     The telemetry loop drains the same queue and may pop every heartbeat, so
     requiring this loop to see one would leave a live link reported as down.
+    The message hook sees every frame whichever loop takes it, so it is what
+    marks the link up - and maintain() must not take the frame away from the
+    telemetry loop that needs it.
     """
     import asyncio
 
@@ -449,11 +594,18 @@ def test_maintain_marks_link_up_on_any_frame(monkeypatch):
             return "ATTITUDE"
 
     class FakeMaster:
+        def __init__(self):
+            self.message_hooks = []
+            self.recv_calls = 0
+
         def recv_match(self, blocking=False):
+            self.recv_calls += 1
             return FakeMsg()
 
-    conn._master = FakeMaster()
+    master = FakeMaster()
+    conn._master = master
     conn._master_since = 1e12  # far future: suppress the startup re-resolve
+    conn._install_status_logger()
 
     async def run():
         task = asyncio.create_task(conn.maintain())
@@ -465,8 +617,12 @@ def test_maintain_marks_link_up_on_any_frame(monkeypatch):
             pass
 
     asyncio.run(run())
+    # The hook fires for the frame, so the link is up ...
+    master.message_hooks[-1](FakeMsg())
     assert conn.connected is True
     assert conn.last_rx > 0
+    # ... and maintain() left the frame in the queue for the telemetry loop.
+    assert master.recv_calls == 0, "maintain must not consume telemetry frames"
 
 
 def test_maintain_times_out_a_link_that_goes_silent(monkeypatch):

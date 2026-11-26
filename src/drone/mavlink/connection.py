@@ -173,6 +173,16 @@ def resolve_device(configured: str, by_id_dir: str = "/dev/serial/by-id") -> str
 
 
 class MavlinkConnection:
+    # Telemetry baud rates to try when the configured one gets no answer. A
+    # flight controller's TELEM port is often left at 57600 while the
+    # configuration says 115200; the symptom is a completely silent link that
+    # looks exactly like a wiring fault. Probing turns that into a log line.
+    BAUD_PROBES = (115200, 57600, 38400, 230400, 19200, 9600)
+    BAUD_PROBE_S = 2.0
+    # After a full failed sweep, leave the port alone for a while instead of
+    # reopening it every reconnect cycle.
+    PROBE_COOLDOWN_S = 15.0
+
     def __init__(self, connection_string: str, baud: int = 115200,
                  heartbeat_timeout_s: float = 5.0, reconnect_delay_s: float = 2.0,
                  startup_timeout_s: float = 15.0):
@@ -199,6 +209,10 @@ class MavlinkConnection:
         self._cmd_seq = 0
         self._routers: list[tuple[str, Any]] = []
         self.px4_status: deque = deque(maxlen=20)  # (ts, text) — PX4 STATUSTEXT history
+        # Baud rates already proven to answer, most recent first. A working
+        # rate is tried before any probe, so a reconnect is instant.
+        self._known_bauds: list[int] = []
+        self._probe_blocked_until = 0.0
 
     def register_router(self, msg_type: str, handler) -> None:
         """Route one MAVLink message type to ``handler(msg)``.
@@ -237,16 +251,72 @@ class MavlinkConnection:
         try:
             if device.startswith(_NET_PREFIXES):
                 self._master = mavutil.mavlink_connection(device)
+                self._install_status_logger()
             else:
-                self._master = mavutil.mavlink_connection(device, baud=self.baud)
-            self._install_status_logger()
+                baud = self._open_serial_with_baud_probe(mavutil, device)
+                if baud is None:
+                    return False
+                self.baud = baud
             self._master_since = time.time()
-            log.info(f"MAVLink connecting: {device}")
+            log.info(f"MAVLink connecting: {device} @ {self.baud} baud")
             return True
         except Exception as e:
             log.error(f"MAVLink connect failed {device}: {e}")
             self._master = None
             return False
+
+    def _open_serial_with_baud_probe(self, mavutil, device) -> int | None:
+        """Open the serial port at a baud the flight controller answers on.
+
+        The configured baud is tried first, then the common telemetry rates.
+        A flight controller whose TELEM port runs at 57600 while the config
+        says 115200 is otherwise indistinguishable from a missing wire: both
+        look like a silent port.
+        """
+        candidates: list[int] = []
+        for baud in [self.baud] + list(self._known_bauds) + list(self.BAUD_PROBES):
+            if baud not in candidates:
+                candidates.append(baud)
+
+        for baud in candidates:
+            try:
+                self._master = mavutil.mavlink_connection(device, baud=baud)
+            except Exception as e:
+                log.error(f"MAVLink connect failed {device} @ {baud}: {e}")
+                self._master = None
+                continue
+            # The port is open now: the startup timeout must be measured from
+            # here. Left at 0 the reconnect loop would consider the port to
+            # have been open for ever and close it in the middle of the sweep.
+            self._master_since = time.time()
+            # A failed attempt must not leave the link flagged as up: at the
+            # wrong baud the flight controller's stream can still decode into
+            # a few plausible-looking frames.
+            self.connected = False
+            self._install_status_logger()
+            try:
+                if self.wait_heartbeat(self.BAUD_PROBE_S):
+                    if baud != self.baud:
+                        log.info("MAVLink: flight controller answered at %d baud "
+                                 "(configured %d) - using %d from now on",
+                                 baud, self.baud, baud)
+                    self._remember_baud(baud)
+                    return baud
+            except Exception as e:  # noqa: BLE001 - a bad baud is not fatal
+                log.debug("MAVLink probe at %d baud failed: %s", baud, e)
+            self._close_master()
+
+        self._probe_blocked_until = time.time() + self.PROBE_COOLDOWN_S
+        log.warning("MAVLink: no flight controller answered on %s at any baud "
+                    "(%s) - check the telemetry wiring and power",
+                    device, ", ".join(str(b) for b in candidates))
+        return None
+
+    def _remember_baud(self, baud: int) -> None:
+        if baud in self._known_bauds:
+            self._known_bauds.remove(baud)
+        self._known_bauds.insert(0, baud)
+        self._probe_blocked_until = 0.0
 
     def _close_master(self) -> None:
         """Drop the serial handle so the next connect re-resolves the device.
@@ -286,7 +356,18 @@ class MavlinkConnection:
                 mtype = m.get_type()
             except Exception:
                 return
+            if mtype == "BAD_DATA":
+                # Undecodable bytes: a floating RX line produces these
+                # constantly. They are not traffic from a flight controller.
+                return
+            # Any real frame proves the link is up, whichever loop drains the
+            # queue. Without this the link monitor only sees the frames its
+            # own recv_match() happens to pop - the telemetry loop drains the
+            # same queue - and declares a healthy link lost every few seconds.
+            now = time.time()
+            self.last_rx = now
             if mtype == "HEARTBEAT":
+                self.last_heartbeat = now
                 # Which mode encoding this board speaks is declared by its
                 # autopilot id. Capturing it here (the hook fires for every
                 # frame, whichever loop drains the link) lets set_mode pick
@@ -294,6 +375,9 @@ class MavlinkConnection:
                 ap = getattr(m, "autopilot", None)
                 if ap is not None:
                     self.autopilot = ap
+            if not self.connected:
+                self.connected = True
+                log.info("MAVLink link established - telemetry synchronised")
             if mtype == "STATUSTEXT":
                 try:
                     text = str(m.text).rstrip("\x00")
@@ -301,7 +385,7 @@ class MavlinkConnection:
                     text = ""
                 if text:
                     self.px4_status.append((time.time(), text))
-                    log.warning(f"PX4: {text}")
+                    log.warning(f"{self._autopilot_name()}: {text}")
             for want, fn in tuple(self._routers):
                 if want == mtype:
                     try:
@@ -336,39 +420,29 @@ class MavlinkConnection:
         """
         while True:
             if self._master is None:
+                if time.time() < self._probe_blocked_until:
+                    # A full baud sweep just failed; give the flight
+                    # controller some time before opening the port again.
+                    await asyncio.sleep(self.reconnect_delay_s)
+                    continue
                 self.connect()
                 await asyncio.sleep(self.reconnect_delay_s)
                 continue
             try:
-                msg = self._master.recv_match(blocking=False)
-                if msg is not None and msg.get_type() != "BAD_DATA":
-                    # ANY real frame from the FC proves the link is up;
-                    # heartbeats are only 1 Hz and the telemetry loop drains
-                    # the same queue, so requiring a heartbeat this loop
-                    # happens to pop would both miss restorations and
-                    # false-trigger losses.
-                    #
-                    # BAD_DATA is pymavlink's catch-all for bytes it could
-                    # not decode. On a UART with nothing connected the RX line
-                    # floats and produces it constantly, so counting it as
-                    # traffic would make a missing flight controller look
-                    # alive: the health check would pass and arm/mode commands
-                    # would be sent to nobody.
-                    now = time.time()
-                    self.last_rx = now
-                    if msg.get_type() == "HEARTBEAT":
-                        self.last_heartbeat = now
-                        if not self.connected:
-                            self.connected = True
-                            log.info("MAVLink heartbeat restored - resynchronizing telemetry")
-                    elif not self.connected:
-                        self.connected = True
-                if self.connected and time.time() - self.last_rx > self.heartbeat_timeout_s:
+                # No recv_match() here on purpose. The telemetry loop and the
+                # command helpers read the same queue, and a third reader
+                # throws away the frames the app needs: the snapshot then
+                # looks stale, the dashboard reports a lost link, and the
+                # telemetry fields stop updating. The message hook sees every
+                # frame that arrives, so link health is known without taking
+                # a single message away from the code that needs it.
+                now = time.time()
+                if self.connected and now - self.last_rx > self.heartbeat_timeout_s:
                     self._close_master()
                     log.warning("MAVLINK_RECONNECTING: link lost (no frames for %.0fs)",
                                 self.heartbeat_timeout_s)
                 if (self.startup_timeout_s > 0 and not self.connected
-                        and time.time() - self._master_since > self.startup_timeout_s):
+                        and now - self._master_since > self.startup_timeout_s):
                     # Opened a port that never spoke (FC still booting after a
                     # USB plug, or the wrong device): drop it and re-resolve so
                     # a later plug-in of the real controller is picked up.
@@ -382,6 +456,20 @@ class MavlinkConnection:
 
     @property
     def master(self): return self._master
+    @property
+    def link_age_s(self) -> float | None:
+        """Seconds since the last frame from the flight controller.
+
+        None until the first frame arrives. This is the link's own clock: it
+        is fed by the message hook, so it stays accurate no matter which loop
+        drains the message queue.
+        """
+        if not self.last_rx:
+            return None
+        return time.time() - self.last_rx
+    def _autopilot_name(self) -> str:
+        """Label for log lines, from the autopilot id the FC declared."""
+        return {3: "ArduPilot", 12: "PX4"}.get(self.autopilot, "MAVLink")
     @property
     def target_system(self): return getattr(self._master, "target_system", 1) if self._master else 1
     @property

@@ -66,7 +66,7 @@ def test_picamera2_branch_uses_libcamera_not_v4l2(monkeypatch):
         def start(self):
             pass
 
-        def capture_array(self):
+        def capture_array(self, wait=None):
             return np.zeros((480, 640, 3), np.uint8)
 
         def stop(self):
@@ -86,6 +86,57 @@ def test_picamera2_branch_uses_libcamera_not_v4l2(monkeypatch):
     ok, frame = cap.read()
     assert ok and frame.shape == (480, 640, 3)
     assert cam.conf is not None  # configured through libcamera path
+    cap.release()
+
+
+def test_picamera2_frames_are_returned_as_bgr(monkeypatch):
+    """libcamera's BGR888 stream carries RGB bytes - they must be exchanged.
+
+    Verified against `rpicam-still` on the OV5647: the raw array's first
+    channel holds RED, so handing it to OpenCV unchanged shows blue objects as
+    red and red objects as blue. The whole pipeline (JPEG encoding, the
+    disease model, hazard detection) speaks BGR, so the backend has to swap.
+    """
+    def fake_import(name, *a, **k):
+        if name == "picamera2":
+            return sys.modules["tests_fake_picamera2"]
+        return _REAL_IMPORT(name, *a, **k)
+
+    # A frame that is unambiguously blue in RGB order.
+    rgb_blue = np.zeros((4, 4, 3), np.uint8)
+    rgb_blue[..., 2] = 255  # red channel high -> the object is blue
+
+    class FakeCam:
+        def create_video_configuration(self, main, controls):
+            return SimpleNamespace(main=main, controls=controls)
+
+        def configure(self, conf):
+            pass
+
+        def start(self):
+            pass
+
+        def capture_array(self, wait=None):
+            return rgb_blue
+
+        def stop(self):
+            pass
+
+        def close(self):
+            pass
+
+    fake = SimpleNamespace(Picamera2=lambda: FakeCam())
+    monkeypatch.setitem(sys.modules, "tests_fake_picamera2", fake)
+    monkeypatch.setattr("builtins.__import__", fake_import)
+
+    svc = CameraService(cam_cfg(type="picamera2", width=640, height=480))
+    cap = svc._open_capture(cv2=None)
+    ok, frame = cap.read()
+    assert ok
+    # In BGR the blue channel carries the blue value.
+    assert int(frame[0, 0, 0]) == 255, "blue must land in the BGR blue channel"
+    assert int(frame[0, 0, 2]) == 0, "red must not leak into the BGR red channel"
+    assert frame.flags["C_CONTIGUOUS"], "OpenCV needs a contiguous array"
     cap.release()
 
 
@@ -340,6 +391,65 @@ def test_candidate_devices_skip_isp_and_codec_nodes(tmp_path, monkeypatch):
 def test_configured_device_is_probed_first():
     svc = CameraService(cam_cfg(type="auto", device="/dev/video7"))
     assert svc._candidate_devices("/dev/video7")[0] == "/dev/video7"
+
+
+def test_picamera2_read_is_bounded_by_a_timeout():
+    """A wedged sensor must not block the capture thread forever.
+
+    capture_array() waits indefinitely when the sensor stops delivering, which
+    froze the live view. The capture is now requested with a timeout, so a
+    stalled camera is reported as a failed read and the device is reopened.
+    """
+    from drone.perception.stream import _Picamera2Capture
+
+    seen = {}
+
+    class StuckCam:
+        def capture_array(self, wait=None):
+            seen["wait"] = wait
+            raise TimeoutError("Timed out")
+
+    cap = _Picamera2Capture((640, 480), 15)
+    cap._cam = StuckCam()
+
+    ok, frame = cap.read(timeout_s=0.1)
+    assert ok is False
+    assert frame is None
+    assert seen["wait"] == 0.1, "the timeout must reach picamera2"
+
+
+def test_picamera2_read_falls_back_for_an_older_api():
+    """picamera2 versions that only accept True/False still work."""
+    from drone.perception.stream import _Picamera2Capture
+
+    class OldCam:
+        def capture_array(self, wait=None):
+            if wait not in (True, False, None):
+                raise TypeError("wait must be a bool")
+            return np.zeros((480, 640, 3), np.uint8)
+
+    cap = _Picamera2Capture((640, 480), 15)
+    cap._cam = OldCam()
+
+    ok, frame = cap.read()
+    assert ok is True
+    assert frame.shape == (480, 640, 3)
+
+
+def test_picamera2_read_accepts_a_plain_array():
+    """Older picamera2 versions return the array directly."""
+    from drone.perception.stream import _Picamera2Capture
+
+    class PlainCam:
+        def capture_array(self, wait=None):
+            return np.zeros((480, 640, 3), np.uint8)
+
+    cap = _Picamera2Capture((640, 480), 15)
+    cap._cam = PlainCam()
+
+    ok, frame = cap.read()
+    assert ok is True
+    assert frame.shape == (480, 640, 3)
 
 
 def test_v4l2_device_path_becomes_an_index():

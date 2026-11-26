@@ -103,6 +103,12 @@ class TelemetrySnapshot:
     rc_channels: int = 0
     rc_receiver_ok: bool = False
     updated_at: float = field(default_factory=time.time)
+    # Age of the last frame from the flight controller, in seconds. None until
+    # the first frame arrives. This is the link's own clock and is fed by the
+    # connection's message hook, so it does not depend on which loop drained
+    # the message queue - unlike updated_at, which only moves when a message
+    # was actually parsed into this snapshot.
+    link_age_s: float | None = None
 
     RC_MAX_AGE_S = 3.0
 
@@ -144,6 +150,10 @@ class TelemetryStore:
             # and applying one would refresh updated_at and make the link
             # look alive. Noise is not telemetry.
             return
+        # A real frame arrived: the link is alive as of now. The connection's
+        # own clock overwrites this with the true frame age every telemetry
+        # cycle, so a link that stops talking ages even if nothing is parsed.
+        s.link_age_s = 0.0
         try:
             if t == "HEARTBEAT":
                 s.connected = True

@@ -80,6 +80,10 @@ class DroneApp:
                 # reporting connected=True through an outage, misleading
                 # preflight, failsafe and the dashboard.
                 self.tstore.snap.connected = self.conn.connected
+                # The connection's own frame clock, not the snapshot's parse
+                # time: the health check must be able to tell a live link from
+                # a dead one even while no message is being parsed.
+                self.tstore.snap.link_age_s = self.conn.link_age_s
                 snap = self.tstore.snap.to_dict()
                 snap["fsm_state"] = self.fsm.state.value
                 self.recorder.record(snap)

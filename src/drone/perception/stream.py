@@ -13,6 +13,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
+
 log = logging.getLogger("drone.perception.stream")
 
 
@@ -105,9 +107,16 @@ class _Picamera2Capture:
         try:
             cam = Picamera2()
             w, h = self._size
+            # FrameDurationLimits pins the sensor's frame time. Without it the
+            # auto-exposure can stretch a frame over a long exposure and the
+            # live view looks like it has frozen between updates.
+            frame_us = int(1_000_000 / self._fps)
             cam.configure(cam.create_video_configuration(
                 main={"size": (w, h), "format": "BGR888"},
-                controls={"FrameRate": float(self._fps)},
+                controls={
+                    "FrameRate": float(self._fps),
+                    "FrameDurationLimits": (frame_us, frame_us),
+                },
             ))
             cam.start()
         except Exception as e:
@@ -126,17 +135,42 @@ class _Picamera2Capture:
     def isOpened(self) -> bool:
         return self._cam is not None
 
-    def read(self):
+    def read(self, timeout_s: float = 1.5):
+        """One frame, with a bounded wait.
+
+        capture_array() blocks forever when the sensor wedges, which freezes
+        the capture thread and the live view with it. picamera2 accepts a
+        timeout in seconds as the `wait` argument and raises TimeoutError when
+        the frame does not arrive, so a stalled camera is reported as a failed
+        read and the device gets reopened.
+        """
         if self._cam is None:
             return False, None
         try:
-            arr = self._cam.capture_array()
+            try:
+                arr = self._cam.capture_array(wait=timeout_s)
+            except TypeError:
+                # Older picamera2: wait must be True/False/None. Queue the
+                # capture and resolve the Job with the timeout ourselves.
+                job = self._cam.capture_array(wait=False)
+                getter = getattr(job, "get_result", None) or getattr(job, "result", None)
+                arr = getter(timeout=timeout_s) if getter is not None else job
+        except TimeoutError:
+            log.warning("picamera2 read timed out after %.1fs", timeout_s)
+            return False, None
         except Exception as e:
             log.warning("picamera2 read failed: %s", e)
             return False, None
-        if arr is None or arr.size == 0:
+        if arr is None or getattr(arr, "size", 0) == 0:
             return False, None
-        return True, arr  # BGR888 -> BGR, matches the pipeline expectation
+        # libcamera's "BGR888" main stream carries RGB bytes. Verified against
+        # rpicam-still on the OV5647: the array's first channel holds RED, so
+        # handing the array to OpenCV unchanged shows blue objects as red and
+        # red objects as blue. Everything downstream (JPEG encoding, the
+        # disease model, hazard detection) speaks BGR, so the channels are
+        # exchanged once, here.
+        arr = np.ascontiguousarray(arr[..., ::-1])
+        return True, arr  # RGB -> BGR, matches the pipeline expectation
 
     def release(self) -> None:
         cam, self._cam = self._cam, None
@@ -416,6 +450,9 @@ class CameraService:
     _RECONNECT_MAX_S = 15.0
     # Consecutive failed reads before we treat the device as gone and reopen.
     _READ_FAIL_LIMIT = 5
+    # No new frame for this long means the sensor is wedged, not merely
+    # dropping one: reopen the device instead of serving a frozen picture.
+    _STALE_FRAME_S = 6.0
 
     def _wait_for_camera(self) -> bool:
         """Poll for a camera until one opens. False means stop() was called."""
@@ -543,6 +580,20 @@ class CameraService:
                 dt = time.time() - t0
                 if dt < interval:
                     time.sleep(max(0.0, interval - dt))
+                # Belt and braces: a sensor that keeps returning the same
+                # buffer would never trip the read-failure path, so the age of
+                # the last frame is checked as well.
+                if time.time() - self._frame_ts > self._STALE_FRAME_S:
+                    log.warning("camera frame is stale; reopening the device")
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    self._cap = None
+                    if not self._wait_for_camera():
+                        return
+                    cap = self._cap
+                    read_fails = 0
         except Exception as e:
             log.error("camera capture loop crashed: %s", e)
             with self._lock:
@@ -624,17 +675,21 @@ class CameraService:
                 jpeg = self._jpeg
                 st = self._status
                 ts = self._frame_ts
-            if jpeg and st == "READY" and ts != last_sent:
+            age = (time.time() - ts) if ts else None
+            if jpeg and st == "READY" and ts != last_sent and \
+                    (age is None or age <= self._STALE_FRAME_S):
                 last_sent = ts
                 yield jpeg
             else:
-                if st != "READY":
+                if st != "READY" or (age is not None and age > self._STALE_FRAME_S):
                     last_sent = 0.0
                     import numpy as np
                     img = np.zeros((720, 1280, 3), dtype="uint8")
-                    cv2.putText(img, "NO CAMERA SIGNAL", (300, 340), cv2.FONT_HERSHEY_SIMPLEX,
+                    title = "NO CAMERA SIGNAL" if st != "READY" else "CAMERA STALLED"
+                    cv2.putText(img, title, (300, 340), cv2.FONT_HERSHEY_SIMPLEX,
                                 1.2, (60, 70, 90), 2, cv2.LINE_AA)
-                    cv2.putText(img, st, (390, 400), cv2.FONT_HERSHEY_SIMPLEX,
+                    detail = st if st != "READY" else f"no frame for {age:.0f}s"
+                    cv2.putText(img, detail, (390, 400), cv2.FONT_HERSHEY_SIMPLEX,
                                 0.8, (45, 55, 70), 2, cv2.LINE_AA)
                     ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
                     if ok:

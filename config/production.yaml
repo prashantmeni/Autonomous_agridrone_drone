@@ -2,6 +2,11 @@ environment: production
 mavlink:
   connection: ${MAVLINK_CONNECTION:/dev/ttyACM0}
   baud: 115200
+  # The flight controller's TELEM port runs at 57600 on this bench and only
+  # sends a heartbeat about once a second. The connection probes the common
+  # rates itself; this timeout has to tolerate a slow radio link.
+  heartbeat_timeout_s: 15
+  startup_timeout_s: 15
 telemetry:
   rate_hz: 5
 camera:

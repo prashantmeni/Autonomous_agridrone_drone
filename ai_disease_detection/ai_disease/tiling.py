@@ -12,12 +12,18 @@ this compatible with models exported with a fixed batch dimension.
 """
 from __future__ import annotations
 
+import time
+
 import cv2
 import numpy as np
 
 from .config import Config
 from .preprocessing import normalize, to_rgb
 from .results import classify
+
+# Pause between tiles, in seconds. Small, but enough to let the camera
+# thread run and to keep the current draw even.
+_TILE_PAUSE_S = 0.004
 
 
 def tile_boxes(width: int, height: int, tile_size: int,
@@ -80,6 +86,11 @@ def scan(image, engine, cfg: Config) -> tuple[list, list[tuple[int, int, int, in
     """Classify every tile of a frame; return (results, boxes).
 
     `results[i]` is the DetectionResult for `boxes[i]`, index-aligned.
+
+    A short pause between tiles keeps the load spread out instead of one
+    continuous burst: on a Pi 4 the burst is what makes a marginal 5 V rail
+    sag, and it starves the camera thread that has to keep the live view
+    moving.
     """
     tensor, boxes = build_batch(image, cfg)
     labels = list(engine.labels) if getattr(engine, "labels", None) else []
@@ -91,4 +102,5 @@ def scan(image, engine, cfg: Config) -> tuple[list, list[tuple[int, int, int, in
             confidence_threshold=cfg.inference.confidence_threshold,
             healthy_keyword=cfg.inference.healthy_keyword,
         ))
+        time.sleep(_TILE_PAUSE_S)
     return results, boxes

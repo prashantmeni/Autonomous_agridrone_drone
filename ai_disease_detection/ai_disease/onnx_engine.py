@@ -62,6 +62,16 @@ class ONNXInferenceEngine(InferenceEngine):
         opts = ort.SessionOptions()
         # 3 = errors only; keeps the Raspberry Pi console readable.
         opts.log_severity_level = 3
+        # Inference must not grab every core. On a Pi 4 the burst of four
+        # busy cores is what makes a marginal 5 V rail sag, and the resulting
+        # stall looks like the camera freezing. Two threads keep the camera,
+        # the API and the dashboard responsive while the model runs.
+        # ORT_THREADS raises the limit once the power supply is fixed.
+        try:
+            opts.intra_op_num_threads = max(1, int(os.environ.get("ORT_THREADS", "2")))
+            opts.inter_op_num_threads = 1
+        except Exception:
+            pass
         try:
             self.session = ort.InferenceSession(
                 str(self.model_path), opts, providers=["CPUExecutionProvider"]

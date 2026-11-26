@@ -65,8 +65,45 @@ def test_pi_stats_never_invents_a_value():
     from drone.telemetry import metrics
 
     stats = metrics.pi_stats()
-    assert set(stats) == {"cpu_pct", "ram_pct", "disk_free_pct", "temp_c"}
+    assert set(stats) == {"cpu_pct", "ram_pct", "disk_free_pct", "temp_c",
+                          "undervoltage", "undervoltage_since_boot",
+                          "throttled_since_boot"}
     for key, value in stats.items():
         assert value is None or isinstance(value, (int, float)), key
         if value is not None:
             assert value >= 0, key
+
+
+def test_power_state_is_reported_and_graded():
+    """A sagging 5 V rail must be visible, not silent.
+
+    Under-voltage makes the Pi stall: the camera freezes, the API stops
+    answering and the board eventually resets. That is a power fault, and the
+    health endpoint has to say so instead of leaving the camera looking broken.
+    """
+    cfg, dapp, api = build_app("config/development.yaml")
+    snap = dapp.tstore.snap
+
+    unknown = evaluate(snap, cfg.safety, {})["checks"]
+    assert unknown["pi_power"] == "UNKNOWN", "an unreadable power flag is not healthy"
+
+    now = evaluate(snap, cfg.safety, {"undervoltage": True})["checks"]
+    assert now["pi_power"] == "FAIL"
+
+    earlier = evaluate(snap, cfg.safety, {"undervoltage": False,
+                                          "undervoltage_since_boot": True})["checks"]
+    assert earlier["pi_power"] == "WARN"
+
+    fine = evaluate(snap, cfg.safety, {"undervoltage": False,
+                                       "undervoltage_since_boot": False})["checks"]
+    assert fine["pi_power"] == "PASS"
+
+
+def test_undervoltage_degrades_the_overall_status():
+    cfg, dapp, api = build_app("config/development.yaml")
+    snap = dapp.tstore.snap
+    snap.connected = True
+
+    report = evaluate(snap, cfg.safety, {"undervoltage": True})
+    assert report["status"] in ("DEGRADED", "FAULT"), \
+        "a Pi running below its voltage limit is not ready to fly"
