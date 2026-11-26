@@ -232,6 +232,7 @@ export interface Boundary {
 }
 
 export interface Detection {
+  id: number;
   crop: string;
   disease: string;
   confidence: number;

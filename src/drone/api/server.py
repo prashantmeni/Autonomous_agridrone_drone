@@ -720,8 +720,8 @@ def create_app(drone_app) -> FastAPI:
 
     @app.get("/api/detections")
     async def dets():
-        rows = drone_app.db.con.execute("SELECT crop,disease,conf,lat,lon,ts FROM detections ORDER BY ts DESC LIMIT 100").fetchall()
-        return [{"crop": r[0], "disease": r[1], "confidence": r[2], "latitude": r[3], "longitude": r[4], "timestamp": r[5]} for r in rows]
+        rows = drone_app.db.con.execute("SELECT id,crop,disease,conf,lat,lon,ts,image FROM detections ORDER BY ts DESC LIMIT 100").fetchall()
+        return [{"id": r[0], "crop": r[1], "disease": r[2], "confidence": r[3], "latitude": r[4], "longitude": r[5], "timestamp": r[6], "image": r[7] or None} for r in rows]
     @app.post("/api/detections/mark")
     async def dmark(payload: dict, _=Depends(guard)):
         """Record a manually confirmed detection (dashboard 'plot disease zone')."""

@@ -93,7 +93,12 @@ export const PlantHealth: React.FC<PlantHealthProps> = ({ telemetry, onMarkDetec
     setLoading(true);
     try {
       const rows = await api.getDetections();
-      setDetections(rows);
+      // Attach a serving URL for detections that have a stored image path.
+      const enriched = rows.map((d) => ({
+        ...d,
+        image_url: d.image ? `/api/detections/${d.id}/image` : undefined,
+      }));
+      setDetections(enriched);
     } catch {
       /* offline — keep previous */
     } finally {

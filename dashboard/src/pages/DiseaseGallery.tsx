@@ -26,7 +26,12 @@ export const DiseaseGallery: React.FC<DiseaseGalleryProps> = ({ telemetry }) => 
     setLoading(true);
     try {
       const rows = await api.getDetections();
-      setDetections(rows);
+      // Attach a serving URL for detections that have a stored image path.
+      const enriched = rows.map((d) => ({
+        ...d,
+        image_url: d.image ? `/api/detections/${d.id}/image` : undefined,
+      }));
+      setDetections(enriched);
     } catch {
       /* offline — keep previous */
     } finally {
@@ -54,9 +59,7 @@ export const DiseaseGallery: React.FC<DiseaseGalleryProps> = ({ telemetry }) => 
 
   const downloadImage = (det: Detection) => {
     if (!det.image) return;
-    const url = det.image_url || api.getDetectionImage(det.timestamp || 0);
-    // detection id is not exposed in the list; use image path directly via a
-    // generic serving route if available. Fall back to the raw path.
+    const url = det.image_url || api.getDetectionImage(det.id);
     const a = document.createElement("a");
     a.href = url;
     a.download = `disease_${det.crop}_${det.disease}.jpg`;
