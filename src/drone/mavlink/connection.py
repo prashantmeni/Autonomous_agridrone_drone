@@ -218,6 +218,9 @@ class MavlinkConnection:
         self._probe_blocked_until = 0.0
         # Load any baud rate proven on a previous boot.
         self._load_known_baud()
+        # Flight-controller error monitor (ArduPilot prearm + PX4 statustext).
+        from .errors import FlightErrorMonitor
+        self.errors = FlightErrorMonitor()
 
     def register_router(self, msg_type: str, handler) -> None:
         """Route one MAVLink message type to ``handler(msg)``.
@@ -374,6 +377,8 @@ class MavlinkConnection:
             "probe_blocked_until": self._probe_blocked_until,
             "px4_status_count": len(self.px4_status),
             "recent_px4_status": [t for _, t in list(self.px4_status)[-5:]],
+            "error_count": len(self.errors.active()),
+            "active_errors": self.errors.snapshot(),
         }
 
     def _close_master(self) -> None:
@@ -433,6 +438,7 @@ class MavlinkConnection:
                 ap = getattr(m, "autopilot", None)
                 if ap is not None:
                     self.autopilot = ap
+                    self.errors.set_firmware(ap)
             if not self.connected:
                 self.connected = True
                 log.info("MAVLink link established - telemetry synchronised")
@@ -444,6 +450,9 @@ class MavlinkConnection:
                 if text:
                     self.px4_status.append((time.time(), text))
                     log.warning(f"{self._autopilot_name()}: {text}")
+                    # Feed statustext into the error monitor so the dashboard
+                    # can show prearm/GPS/battery errors with remediation.
+                    self.errors.ingest(text, now)
             for want, fn in tuple(self._routers):
                 if want == mtype:
                     try:

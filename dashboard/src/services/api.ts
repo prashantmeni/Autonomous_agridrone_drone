@@ -20,6 +20,8 @@ import {
   BehaviourRules,
   DiseaseAnalysis,
   DiseaseModelStatus,
+  DroneErrors,
+  FlightError,
 } from "../types";
 
 const getHeaders = (multipart = false) => {
@@ -81,6 +83,9 @@ export const api = {
 
   // MAVLink link diagnostics
   getMavlinkDiag: () => api.get<MavlinkDiag>("/api/drone/mavlink-diag"),
+
+  // Flight-controller errors (prearm, GPS, battery, EKF, etc.) with remediation
+  getDroneErrors: () => api.get<DroneErrors>("/api/drone/errors"),
 
   // Pan-tilt servo gimbal
   getGimbal: () => api.get<GimbalStatus>("/api/drone/gimbal"),

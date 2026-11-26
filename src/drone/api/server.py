@@ -214,6 +214,17 @@ def create_app(drone_app) -> FastAPI:
         """MAVLink link diagnostics: baud rate, link age, recent FC status text."""
         return drone_app.conn.diagnostics()
 
+    @app.get("/api/drone/errors")
+    async def drone_errors():
+        """Current flight-controller errors with remediation guidance.
+
+        Returns errors parsed from STATUSTEXT / prearm messages for both
+        ArduPilot and PX4, each with a "how to fix" list.
+        """
+        return {"errors": drone_app.conn.errors.snapshot(),
+                "firmware": drone_app.conn.autopilot,
+                "firmware_name": drone_app.conn._autopilot_name()}
+
     # ------------------------------------------------------------------- gimbal
     @app.get("/api/drone/gimbal")
     async def get_gimbal():

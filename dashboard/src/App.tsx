@@ -11,6 +11,7 @@ import { PlantHealth } from "./pages/PlantHealth";
 import { DiseaseGallery } from "./pages/DiseaseGallery";
 import { FlightHealth } from "./pages/FlightHealth";
 import { Logs } from "./pages/Logs";
+import { DroneErrorAlert } from "./components/DroneErrorAlert";
 import { useTelemetry } from "./hooks/useTelemetry";
 import { usePolling } from "./hooks/usePolling";
 import { SafetyBanner } from "./components/SafetyBanner";
@@ -143,6 +144,7 @@ export default function App() {
           onEmergency={() => setEmergencyOpen(true)}
         />
         <SafetyBanner />
+        <DroneErrorAlert />
 
         <main className="app-content">
           {view === "drone" && (

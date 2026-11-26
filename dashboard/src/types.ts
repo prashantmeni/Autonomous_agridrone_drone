@@ -207,6 +207,30 @@ export interface MavlinkDiag {
   probe_blocked_until: number;
   px4_status_count: number;
   recent_px4_status: string[];
+  error_count: number;
+  active_errors: FlightError[];
+}
+
+/** A parsed flight-controller error with remediation guidance. */
+export interface FlightError {
+  code: string;
+  message: string;
+  severity: "INFO" | "WARN" | "ERROR" | "CRITICAL";
+  source: string;
+  firmware: number | null;
+  fixable: boolean;
+  remediation: string[];
+  first_seen: number;
+  last_seen: number;
+  count: number;
+  age_s: number;
+}
+
+/** Drone errors response. */
+export interface DroneErrors {
+  errors: FlightError[];
+  firmware: number | null;
+  firmware_name: string;
 }
 
 /** In-flight failsafe assessment. */
