@@ -410,6 +410,24 @@ def test_real_frames_still_mark_the_link_up():
     assert conn.connected is True
 
 
+def test_diagnostics_returns_link_state():
+    """diagnostics() must expose baud, link age, and connection state."""
+    conn = MavlinkConnection("/dev/serial0", baud=57600)
+    conn.connected = True
+    conn.last_rx = time.time() - 0.5
+    conn.last_heartbeat = time.time() - 0.5
+    conn.autopilot = 3
+    d = conn.diagnostics()
+    assert d["connected"] is True
+    assert d["baud"] == 57600
+    assert d["autopilot_name"] == "ArduPilot"
+    assert d["link_age_s"] is not None
+    assert d["link_age_s"] > 0
+    assert d["link_age_s"] < 2.0
+    assert d["last_heartbeat_age_s"] is not None
+    assert d["device"] == "/dev/serial0"
+
+
 def test_maintain_reconnects_after_heartbeat_loss(monkeypatch):
     """Heartbeat loss must clear the master so a replugged FC is re-opened."""
     import asyncio

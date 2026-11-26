@@ -182,6 +182,9 @@ class MavlinkConnection:
     # After a full failed sweep, leave the port alone for a while instead of
     # reopening it every reconnect cycle.
     PROBE_COOLDOWN_S = 15.0
+    # Persisted working-baud state file. Survives reboots so the Pi starts at
+    # the proven rate instead of probing from 115200 every time.
+    BAUD_STATE_FILE = "data/mavlink_baud.json"
 
     def __init__(self, connection_string: str, baud: int = 115200,
                  heartbeat_timeout_s: float = 5.0, reconnect_delay_s: float = 2.0,
@@ -213,6 +216,8 @@ class MavlinkConnection:
         # rate is tried before any probe, so a reconnect is instant.
         self._known_bauds: list[int] = []
         self._probe_blocked_until = 0.0
+        # Load any baud rate proven on a previous boot.
+        self._load_known_baud()
 
     def register_router(self, msg_type: str, handler) -> None:
         """Route one MAVLink message type to ``handler(msg)``.
@@ -317,6 +322,59 @@ class MavlinkConnection:
             self._known_bauds.remove(baud)
         self._known_bauds.insert(0, baud)
         self._probe_blocked_until = 0.0
+        self._save_known_baud()
+
+    def _load_known_baud(self) -> None:
+        """Load the last-proven baud rate from disk, if any."""
+        import json
+        from pathlib import Path
+        p = Path(self.BAUD_STATE_FILE)
+        if not p.is_file():
+            return
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            baud = int(data.get("baud", 0))
+            device = data.get("device", "")
+            if baud and (device == self.connection_string or device == "any"):
+                if baud not in self._known_bauds:
+                    self._known_bauds.insert(0, baud)
+                log.info("MAVLink: remembered baud %d from previous boot", baud)
+        except Exception:  # noqa: BLE001 - corrupt state file is not fatal
+            pass
+
+    def _save_known_baud(self) -> None:
+        """Persist the proven baud rate so reboots skip the probe sweep."""
+        import json
+        from pathlib import Path
+        if not self._known_bauds:
+            return
+        p = Path(self.BAUD_STATE_FILE)
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps({"baud": self._known_bauds[0],
+                                     "device": self.connection_string},
+                                    indent=2), encoding="utf-8")
+        except Exception:  # noqa: BLE001 - state persistence is best effort
+            pass
+
+    def diagnostics(self) -> dict:
+        """Return a snapshot of MAVLink link state for the dashboard/health."""
+        resolved = self.resolved_device or self.connection_string
+        return {
+            "device": resolved,
+            "connection_string": self.connection_string,
+            "baud": self.baud,
+            "known_bauds": list(self._known_bauds),
+            "connected": self.connected,
+            "link_age_s": self.link_age_s,
+            "last_heartbeat_age_s": (time.time() - self.last_heartbeat
+                                     if self.last_heartbeat else None),
+            "autopilot": self.autopilot,
+            "autopilot_name": self._autopilot_name(),
+            "probe_blocked_until": self._probe_blocked_until,
+            "px4_status_count": len(self.px4_status),
+            "recent_px4_status": [t for _, t in list(self.px4_status)[-5:]],
+        }
 
     def _close_master(self) -> None:
         """Drop the serial handle so the next connect re-resolves the device.

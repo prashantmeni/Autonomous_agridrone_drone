@@ -193,6 +193,22 @@ export interface ModeResult {
   applied?: { [key: string]: unknown }[];
 }
 
+/** MAVLink link diagnostic snapshot. */
+export interface MavlinkDiag {
+  device: string | null;
+  connection_string: string;
+  baud: number;
+  known_bauds: number[];
+  connected: boolean;
+  link_age_s: number | null;
+  last_heartbeat_age_s: number | null;
+  autopilot: number | null;
+  autopilot_name: string;
+  probe_blocked_until: number;
+  px4_status_count: number;
+  recent_px4_status: string[];
+}
+
 /** In-flight failsafe assessment. */
 export interface FailsafeReport {
   airborne: boolean;

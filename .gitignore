@@ -53,6 +53,9 @@ data/logs/
 # Operator behaviour rules, written on first run and updated from the API.
 data/behaviour.json
 
+# Remembered MAVLink baud rate, written at runtime to survive reboots.
+data/mavlink_baud.json
+
 # Editor / assistant tooling scratch files.
 .opencodeignore
 .opencode/

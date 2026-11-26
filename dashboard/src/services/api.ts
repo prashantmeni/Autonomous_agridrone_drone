@@ -16,6 +16,7 @@ import {
   ChargingStatus,
   ObstacleStatus,
   PrecisionLandingStatus,
+  MavlinkDiag,
   BehaviourRules,
   DiseaseAnalysis,
   DiseaseModelStatus,
@@ -77,6 +78,9 @@ export const api = {
   // Precision landing (real vision-servo loop)
   precisionLand: () => api.post<PrecisionLandingStatus>("/api/drone/precision-landing"),
   precisionLandingStatus: () => api.get<PrecisionLandingStatus>("/api/drone/precision-landing"),
+
+  // MAVLink link diagnostics
+  getMavlinkDiag: () => api.get<MavlinkDiag>("/api/drone/mavlink-diag"),
 
   // Pan-tilt servo gimbal
   getGimbal: () => api.get<GimbalStatus>("/api/drone/gimbal"),

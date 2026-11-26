@@ -208,6 +208,12 @@ def create_app(drone_app) -> FastAPI:
         from ..runtime import get_services
         return get_services(drone_app).precision.get()
 
+    # ------------------------------------------------------------- mavlink diag
+    @app.get("/api/drone/mavlink-diag")
+    async def mavlink_diag():
+        """MAVLink link diagnostics: baud rate, link age, recent FC status text."""
+        return drone_app.conn.diagnostics()
+
     # ------------------------------------------------------------------- gimbal
     @app.get("/api/drone/gimbal")
     async def get_gimbal():
