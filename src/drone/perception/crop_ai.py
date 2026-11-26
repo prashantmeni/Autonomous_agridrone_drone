@@ -347,6 +347,7 @@ def analyze(frame, model_path, confidence_threshold: float,
     data["error_code"] = None if reliable else status
     # Persistence is the server's job; default so the UI never sees undefined.
     data.setdefault("marked", False)
+    data.setdefault("image_stored", None)
     data["timing"] = {
         "preprocess_ms": float(data.get("preprocess_ms") or 0.0),
         "inference_ms": float(data.get("inference_ms") or 0.0),

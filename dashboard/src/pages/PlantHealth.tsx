@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../services/api";
 import { Detection, TelemetryData, DiseaseAnalysis } from "../types";
-import { Leaf, Scan, RefreshCw, MapPin, Tag, Database, Upload, Cpu, CheckCircle2, AlertTriangle } from "lucide-react";
+import { Leaf, Scan, RefreshCw, MapPin, Tag, Database, Upload, Cpu, CheckCircle2, AlertTriangle, Image as ImageIcon } from "lucide-react";
 import { DiseaseModelStatus } from "../types";
 
 /** Model labels look like "Tomato___Late blight"; the underscores are a
@@ -92,7 +92,8 @@ export const PlantHealth: React.FC<PlantHealthProps> = ({ telemetry, onMarkDetec
   const fetchDetections = async () => {
     setLoading(true);
     try {
-      setDetections(await api.getDetections());
+      const rows = await api.getDetections();
+      setDetections(rows);
     } catch {
       /* offline — keep previous */
     } finally {
@@ -139,6 +140,9 @@ export const PlantHealth: React.FC<PlantHealthProps> = ({ telemetry, onMarkDetec
   const t = analysis?.timing;
   const poorFrame = analysis && analysis.success === false && !!analysis.error_code
     && analysis.error_code.startsWith("IMAGE_");
+
+  // Stored diseased captures with images
+  const captures = detections.filter(d => d.image);
 
   return (
     <div className="page-scroll">
@@ -234,6 +238,7 @@ export const PlantHealth: React.FC<PlantHealthProps> = ({ telemetry, onMarkDetec
               <div className="muted-text">
                 {analysis.crop} · score {analysis.confidence?.toFixed(3)}
                 {analysis.marked ? " · plotted to map" : ""}
+                {analysis.image_stored ? " · captured to SD card" : ""}
               </div>
               <div style={{ display: "flex", gap: 6, marginTop: 9, flexWrap: "wrap" }}>
                 <span
@@ -320,6 +325,41 @@ export const PlantHealth: React.FC<PlantHealthProps> = ({ telemetry, onMarkDetec
             </span>
           </div>
         </div>
+
+        {/* Stored diseased captures */}
+        {captures.length > 0 && (
+          <div className="card">
+            <div className="card-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span className="card-title">
+                <ImageIcon size={16} color="#a855f7" />
+                Stored diseased captures
+              </span>
+              <span className="status-pill pill-idle">{captures.length} on SD card</span>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: 10, padding: "10px 14px" }}>
+              {captures.map((det) => (
+                <div key={det.timestamp} className="capture-thumb">
+                  <img
+                    src={det.image || ""}
+                    alt={det.disease}
+                    style={{ width: "100%", height: 100, objectFit: "cover", borderRadius: 8, border: "1px solid var(--border-color)" }}
+                    onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
+                  />
+                  <div style={{ fontSize: 0.72, color: "var(--text-dim)", marginTop: 4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {prettyLabel(det.disease)}
+                  </div>
+                  <div style={{ fontSize: 0.68, color: "var(--text-muted)" }}>
+                    {Math.round(det.confidence * 100)}%
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p style={{ fontSize: 0.8, color: "var(--text-muted)", padding: "0 14px 10px" }}>
+              Captures are auto-stored to the SD card when a reliable diseased
+              verdict is returned. View the full gallery in the Disease tab.
+            </p>
+          </div>
+        )}
 
         {/* Model upload */}
         <div className="card">
@@ -482,6 +522,7 @@ export const PlantHealth: React.FC<PlantHealthProps> = ({ telemetry, onMarkDetec
                   <th>Disease</th>
                   <th>Confidence</th>
                   <th>Coordinates</th>
+                  <th>Image</th>
                 </tr>
               </thead>
               <tbody>
@@ -495,6 +536,16 @@ export const PlantHealth: React.FC<PlantHealthProps> = ({ telemetry, onMarkDetec
                     </td>
                     <td className="mono muted">
                       {det.latitude.toFixed(5)}, {det.longitude.toFixed(5)}
+                    </td>
+                    <td>
+                      {det.image ? (
+                        <span style={{ fontSize: 0.72, color: "#10b981" }}>
+                          <ImageIcon size={10} style={{ verticalAlign: "middle", marginRight: 3 }} />
+                          stored
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: 0.72, color: "var(--text-dim)" }}>-</span>
+                      )}
                     </td>
                   </tr>
                 ))}

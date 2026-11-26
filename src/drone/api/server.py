@@ -470,10 +470,20 @@ def create_app(drone_app) -> FastAPI:
                               mark: str | None = Form(default=None),
                               tiled: str | None = Form(default=None),
                               _=Depends(guard)):
-        """Classify a frame from the camera, or an uploaded still image."""
+        """Classify a frame from the camera, or an uploaded still image.
+
+        When a reliable diseased verdict is returned, the captured frame is
+        stored to disk (SD card capture_dir) and the path is persisted with the
+        detection record so the dashboard can serve it later. Affected areas
+        within diseased tiles are color-segmented for the leaf-level overlay.
+        """
         import asyncio
+        import cv2
+        from pathlib import Path
+        from datetime import datetime
         from ..runtime import get_services
         from ..perception import crop_ai
+        from ..perception.disease_marking import segment_affected_areas, draw_affected_overlay
 
         cfg = drone_app.cfg.disease_detection
         want_mark = False
@@ -486,10 +496,6 @@ def create_app(drone_app) -> FastAPI:
             source = "upload"
             image_path = str(file.filename)
 
-        # Camera frames are wide, so scan them tile-by-tile: the response then
-        # carries per-tile boxes the Live screen draws over the feed. Still
-        # uploads keep the module's configured default. An explicit form field
-        # wins when one is supplied.
         want_tiled = None
         if tiled is not None:
             want_tiled = str(tiled).strip().lower() in ("1", "true", "yes", "on")
@@ -529,6 +535,42 @@ def create_app(drone_app) -> FastAPI:
             raise HTTPException(503, str(e))
 
         result["source"] = source
+
+        # --- Affected-area segmentation on diseased tiles -------------------
+        tiles = result.get("tiles") or []
+        diseased_tiles = [t for t in tiles
+                          if t.get("reliable") and not t.get("healthy")]
+        if diseased_tiles:
+            tile_boxes = [(int(t["x"]), int(t["y"]), int(t["w"]), int(t["h"]))
+                          for t in diseased_tiles]
+            regions = segment_affected_areas(frame, tile_boxes)
+            result["affected_areas"] = regions
+            # Also attach a full-frame overlay image (base85 is too large for
+            # JSON; the dashboard requests it separately via /api/disease/overlay
+            # when it wants to render the mask).
+            result["affected_overlay_available"] = True
+
+        # --- Persist diseased captures to disk ------------------------------
+        stored_path = None
+        if (cfg.auto_store_diseased and result.get("reliable")
+                and not result.get("healthy")
+                and result.get("confidence", 0.0) >= cfg.confidence_threshold
+                and source == "camera"):
+            try:
+                cap_dir = Path(cfg.capture_dir) if cfg.capture_dir else \
+                    Path("data") / "disease_captures"
+                cap_dir.mkdir(parents=True, exist_ok=True)
+                fname = f"disease_{datetime.now():%Y%m%d_%H%M%S}_{int(result.get('confidence',0)*100)}.jpg"
+                fpath = cap_dir / fname
+                ok, buf = cv2.imencode(".jpg", frame,
+                                       [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+                if ok:
+                    fpath.write_bytes(buf.tobytes())
+                    stored_path = str(fpath)
+                    log.info("disease capture stored: %s", fpath)
+            except Exception as e:  # noqa: BLE001 - storage failure must not fail inference
+                log.warning("could not store disease capture: %s", e)
+
         if result.get("reliable") and want_mark and \
                 result.get("confidence", 0.0) >= cfg.confidence_threshold:
             snap = drone_app.tstore.snap
@@ -537,9 +579,64 @@ def create_app(drone_app) -> FastAPI:
                 result.get("disease") or "unclassified",
                 float(result.get("confidence", 0.0)),
                 snap.lat or 0.0, snap.lon or 0.0,
+                image=stored_path or "",
             )
             result["marked"] = True
+        result["image_stored"] = stored_path
         return result
+
+    @app.get("/api/detections/{det_id}/image")
+    async def detection_image(det_id: int):
+        """Serve a stored diseased-capture image by detection row id."""
+        row = drone_app.db.con.execute(
+            "SELECT image FROM detections WHERE id=?", (det_id,)).fetchone()
+        if not row or not row[0]:
+            raise HTTPException(404, "no stored image for this detection")
+        from pathlib import Path
+        p = Path(row[0])
+        if not p.is_file():
+            raise HTTPException(404, "stored image file is missing")
+        import mimetypes
+        media_type = mimetypes.guess_type(str(p))[0] or "image/jpeg"
+        from fastapi.responses import FileResponse
+        return FileResponse(str(p), media_type=media_type)
+
+    @app.get("/api/disease/overlay")
+    async def disease_overlay():
+        """Return the most recent affected-area overlay as a PNG.
+
+        The live view polls this when disease is detected so it can render
+        pixel-level affected regions over the camera feed.
+        """
+        import cv2
+        from ..runtime import get_services
+        svc = get_services(drone_app)
+        svc.start()
+        frame = svc.camera.frame()
+        if frame is None:
+            raise HTTPException(503, "CAMERA_UNAVAILABLE")
+        # Re-run segmentation on the latest frame's diseased tiles from the
+        # last analysis. We don't store the last frame, so segment whatever
+        # diseased-looking regions exist in the current frame using a whole-
+        # frame color scan (no classifier gate here — it's an overlay hint).
+        from ..perception.disease_marking import segment_affected_areas
+        h, w = frame.shape[:2]
+        # Scan the whole frame in a grid for affected color regions.
+        tile_w = max(64, w // 4)
+        tile_h = max(64, h // 4)
+        boxes = []
+        for y in range(0, h, tile_h):
+            for x in range(0, w, tile_w):
+                boxes.append((x, y, min(tile_w, w - x), min(tile_h, h - y)))
+        regions = segment_affected_areas(frame, boxes,
+                                         min_region_px=100, max_regions=20)
+        out = draw_affected_overlay(frame, regions)
+        ok, buf = cv2.imencode(".png", out)
+        if not ok:
+            raise HTTPException(500, "could not encode overlay")
+        from fastapi.responses import Response
+        return Response(content=buf.tobytes(), media_type="image/png")
+
 
     @app.get("/api/missions")
     async def mlist(): return drone_app.db.list_missions()

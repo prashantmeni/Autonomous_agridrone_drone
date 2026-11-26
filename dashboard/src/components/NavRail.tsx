@@ -1,7 +1,7 @@
 import React from "react";
-import { Video, Map, Leaf, Activity, Sliders, Radio, Drone } from "lucide-react";
+import { Video, Map, Leaf, Activity, Sliders, Radio, Drone, Image } from "lucide-react";
 
-export type ViewId = "drone" | "live" | "survey" | "crop" | "health" | "logs";
+export type ViewId = "drone" | "live" | "survey" | "crop" | "disease" | "health" | "logs";
 
 interface NavRailProps {
   active: ViewId;
@@ -15,6 +15,7 @@ const ITEMS: { id: ViewId; label: string; icon: React.ReactNode }[] = [
   { id: "live", label: "Live", icon: <Video size={20} /> },
   { id: "survey", label: "Survey", icon: <Map size={20} /> },
   { id: "crop", label: "Crop AI", icon: <Leaf size={20} /> },
+  { id: "disease", label: "Disease Gallery", icon: <Image size={20} /> },
   { id: "health", label: "Health", icon: <Activity size={20} /> },
   { id: "logs", label: "Logs", icon: <Radio size={20} /> },
 ];

@@ -464,6 +464,20 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
 }
 .tile-box.unclear .tile-tag { color: #fde68a; }
 
+/* Pixel-level affected-area regions (color-segmented within diseased tiles) */
+.affected-box {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 3px;
+  pointer-events: none;
+  transition: left 0.25s linear, top 0.25s linear, width 0.25s linear, height 0.25s linear;
+  animation: pulse-affected 1.5s infinite;
+}
+@keyframes pulse-affected {
+  0%, 100% { opacity: 0.85; box-shadow: 0 0 6px currentColor; }
+  50% { opacity: 1; box-shadow: 0 0 14px currentColor; }
+}
+
 .chip-ok { color: #34d399; border-color: rgba(16, 185, 129, 0.35); }
 .chip-bad { color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); }
 .chip-btn-on { border-color: rgba(16, 185, 129, 0.5); color: #34d399; background: rgba(16, 185, 129, 0.14); }
@@ -705,4 +719,53 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
   background: rgba(52, 211, 153, 0.16);
   border-color: rgba(52, 211, 153, 0.55);
   color: #34d399;
+}
+
+/* ---------------- Disease Gallery ---------------- */
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 14px;
+  margin-bottom: 24px;
+}
+.gallery-card {
+  position: relative;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  cursor: pointer;
+  transition: var(--transition);
+  aspect-ratio: 1;
+  display: flex;
+  flex-direction: column;
+}
+.gallery-card:hover {
+  border-color: rgba(16, 185, 129, 0.4);
+  transform: translateY(-2px);
+}
+.gallery-thumb {
+  width: 100%;
+  height: 70%;
+  object-fit: cover;
+  background: #03060d;
+}
+.gallery-info {
+  padding: 8px 10px;
+  height: 30%;
+  display: flex;
+  flex-direction: column;
+}
+.gallery-disease {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gallery-meta {
+  overflow: hidden;
+}
+.capture-thumb {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }

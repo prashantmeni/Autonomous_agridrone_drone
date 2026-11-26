@@ -42,6 +42,10 @@ disease_detection:
   #     --src ai_disease_detection/models/india_v1.onnx \
   #     --dst ai_disease_detection/models/india_v1_fast.onnx --convert fc2
   model_path: "ai_disease_detection/models/india_v1_fast.onnx"
+  # Auto-store diseased captures to the SD card. Point capture_dir at the
+  # mounted SD card on the Pi (e.g. /media/agridrone/disease_captures).
+  capture_dir: ""
+  auto_store_diseased: true
 safety:
   minimum_battery_percent: 25
   gps_required: true

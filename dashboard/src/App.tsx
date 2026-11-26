@@ -8,6 +8,7 @@ import { LiveView } from "./pages/LiveView";
 import { DroneView } from "./pages/DroneView";
 import { MissionPlanner } from "./pages/MissionPlanner";
 import { PlantHealth } from "./pages/PlantHealth";
+import { DiseaseGallery } from "./pages/DiseaseGallery";
 import { FlightHealth } from "./pages/FlightHealth";
 import { Logs } from "./pages/Logs";
 import { useTelemetry } from "./hooks/useTelemetry";
@@ -15,7 +16,7 @@ import { usePolling } from "./hooks/usePolling";
 import { SafetyBanner } from "./components/SafetyBanner";
 import { api } from "./services/api";
 
-const VALID_VIEWS: ViewId[] = ["drone", "live", "survey", "crop", "health", "logs"];
+const VALID_VIEWS: ViewId[] = ["drone", "live", "survey", "crop", "disease", "health", "logs"];
 
 const initialView = (): ViewId => {
   try {
@@ -169,6 +170,7 @@ export default function App() {
           )}
           {view === "survey" && <MissionPlanner telemetry={telemetry} />}
           {view === "crop" && <PlantHealth telemetry={telemetry} onMarkDetection={openMarking} />}
+          {view === "disease" && <DiseaseGallery telemetry={telemetry} />}
           {view === "health" && <FlightHealth telemetry={telemetry} />}
           {view === "logs" && <Logs />}
         </main>

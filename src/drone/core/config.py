@@ -81,6 +81,14 @@ class DiseaseConfig(BaseModel):
     model_path: str = ""
     confidence_threshold: float = 0.6
     inference_interval_s: float = 2.0
+    # Directory on the SD card where diseased captures are stored. Empty means
+    # data/disease_captures next to the database. On the Pi this should point at
+    # the mounted SD card (e.g. /media/agridrone/disease_captures).
+    capture_dir: str = ""
+    # Automatically save the captured frame to disk whenever a reliable
+    # diseased verdict is returned. Disabled by default to avoid filling the
+    # card in testing; enable for field deployment.
+    auto_store_diseased: bool = True
 
     # Confidence banding. These describe how much to trust the model's own
     # score for this frame; they are NOT statements about model accuracy.

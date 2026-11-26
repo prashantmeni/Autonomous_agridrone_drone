@@ -45,6 +45,11 @@ disease_detection:
   model_path: "ai_disease_detection/models/india_v1.onnx"
   confidence_threshold: 0.6
   inference_interval_s: 2.0
+  # Auto-store diseased captures to disk. capture_dir defaults to
+  # data/disease_captures next to the database; point at the SD card mount
+  # on the Pi for field deployment.
+  capture_dir: ""
+  auto_store_diseased: true
 api:
   host: 0.0.0.0
   port: 8000

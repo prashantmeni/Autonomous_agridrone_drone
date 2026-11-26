@@ -15,7 +15,7 @@ import {
   Maximize2,
   Minimize2,
 } from "lucide-react";
-import { TelemetryData, CameraStatus, GimbalStatus, PrecisionLandingStatus, DiseaseAnalysis, DiseaseTile } from "../types";
+import { TelemetryData, CameraStatus, GimbalStatus, PrecisionLandingStatus, DiseaseAnalysis, DiseaseTile, AffectedArea } from "../types";
 import { api } from "../services/api";
 
 interface VideoPanelProps {
@@ -317,6 +317,32 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
                   </span>
                 )}
               </div>
+            );
+          })}
+          {/* Pixel-level affected-area regions (color-segmented within diseased tiles) */}
+          {(liveScan?.affected_areas ?? []).map((r, i) => {
+            const colorMap: Record<string, string> = {
+              yellow: "#facc15",
+              brown: "#a16207",
+              black: "#ef4444",
+              mixed: "#22c55e",
+            };
+            const borderColor = colorMap[r.color] || "#22c55e";
+            return (
+              <div
+                key={`aa-${i}`}
+                className="affected-box"
+                style={{
+                  left: offX + r.x * scale,
+                  top: offY + r.y * scale,
+                  width: Math.max(1, r.w * scale),
+                  height: Math.max(1, r.h * scale),
+                  border: `2px solid ${borderColor}`,
+                  boxShadow: `0 0 8px ${borderColor}`,
+                  background: "rgba(0,0,0,0.35)",
+                }}
+                title={`${r.color} · ${Math.round(r.confidence * 100)}%`}
+              />
             );
           })}
         </div>

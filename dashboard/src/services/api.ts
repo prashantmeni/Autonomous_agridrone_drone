@@ -216,5 +216,9 @@ export const api = {
 
   // Detections & logs
   getDetections: () => api.get<Detection[]>("/api/detections"),
+  getDetectionImage: (detId: number) =>
+    `/api/detections/${detId}/image`,
+  // Disease affected-area overlay (PNG mask of diseased regions on the latest frame)
+  getDiseaseOverlay: () => `/api/disease/overlay`,
   getLogs: (limit = 100) => api.get<LogEntry[]>(`/api/logs?limit=${limit}`),
 };

@@ -239,6 +239,7 @@ export interface Detection {
   longitude: number;
   timestamp: number;
   image?: string;
+  image_url?: string;
 }
 
 export interface LogEntry {
@@ -259,6 +260,15 @@ export interface DiseaseTile {
   y: number;
   w: number;
   h: number;
+}
+
+export interface AffectedArea {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  confidence: number;
+  color: "yellow" | "brown" | "black" | "mixed";
 }
 
 export interface DiseaseAnalysis {
@@ -307,6 +317,12 @@ export interface DiseaseAnalysis {
     postprocess_ms?: number;
     total_ms?: number;
   };
+  /** Pixel-level affected regions within diseased tiles (leaf-level marking). */
+  affected_areas?: AffectedArea[];
+  /** True when /api/disease/overlay can return a mask PNG for this frame. */
+  affected_overlay_available?: boolean;
+  /** Absolute path of the stored capture on the SD card (if auto-stored). */
+  image_stored?: string | null;
 }
 
 export interface DiseaseModelStatus {
