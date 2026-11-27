@@ -6,10 +6,10 @@ import {
   X,
   Zap,
   RefreshCw,
-  Hardware,
+  Settings,
   Satellite,
   Battery,
-  Gps,
+  MapPin,
 } from "lucide-react";
 import { api } from "../services/api";
 import { FlightError } from "../types";
@@ -30,19 +30,19 @@ const SEVERITY_CLASS: Record<string, string> = {
 
 const ICON_BY_CODE: Record<string, React.ReactNode> = {
   PREARM_GPS_BAD_FIX: <Satellite size={16} />,
-  PREARM_COMPASS: <Hardware size={16} />,
-  PREARM_EKF_YAW: <Hardware size={16} />,
-  PREARM_AHRS_ALIGN: <Hardware size={16} />,
-  PREARM_BARO_UNHEALTHY: <Hardware size={16} />,
+  PREARM_COMPASS: <Settings size={16} />,
+  PREARM_EKF_YAW: <Settings size={16} />,
+  PREARM_AHRS_ALIGN: <Settings size={16} />,
+  PREARM_BARO_UNHEALTHY: <Settings size={16} />,
   PREARM_GCS_FAILSAFE: <Zap size={16} />,
-  PREARM_FENCE_POSITION: <Gps size={16} />,
-  PREARM_SAFETY_SWITCH: <Hardware size={16} />,
+  PREARM_FENCE_POSITION: <MapPin size={16} />,
+  PREARM_SAFETY_SWITCH: <Settings size={16} />,
   BATTERY_FAILSAFE: <Battery size={16} />,
   BATTERY_LOW: <Battery size={16} />,
-  RC_FAILSAFE: <Hardware size={16} />,
-  MODE_FAILSAFE: <Hardware size={16} />,
-  EKF_ERROR: <Hardware size={16} />,
-  HIGH_VIBRATION: <Hardware size={16} />,
+  RC_FAILSAFE: <Settings size={16} />,
+  MODE_FAILSAFE: <Settings size={16} />,
+  EKF_ERROR: <Settings size={16} />,
+  HIGH_VIBRATION: <Settings size={16} />,
   STATUSTEXT_UNKNOWN: <AlertTriangle size={16} />,
 };
 

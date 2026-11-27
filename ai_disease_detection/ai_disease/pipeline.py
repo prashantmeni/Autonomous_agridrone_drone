@@ -168,6 +168,11 @@ def run_inference_tiled(image, engine: InferenceEngine, cfg: Config,
         best.metadata["tiles"] = [
             {
                 "class_name": r.class_name,
+                # The class the model actually picked, even when the score fell
+                # below the reporting threshold (class_name is then "Unknown").
+                # The marking overlay needs it to caption each box.
+                "top_label": r.metadata.get("top_label")
+                or (r.class_name if r.class_name != "Unknown" else None),
                 "confidence": round(float(r.confidence), 4),
                 "reliable": r.reliable,
                 "healthy": bool(r.healthy),

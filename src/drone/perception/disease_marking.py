@@ -1,4 +1,4 @@
-"""OpenCV-based affected-area segmentation for diseased leaves/crops.
+"""Affected-area segmentation and labelled marking for diseased leaves/crops.
 
 The disease model is a classifier: it tells us *that* a tile is diseased, but
 not *where* on the leaf the disease is. This module uses HSV color segmentation
@@ -6,22 +6,124 @@ to find the actual affected regions (yellow/brown/black necrotic spots on green
 leaf tissue) inside each diseased tile, returning pixel-level mask boxes that
 the dashboard can render as an overlay on the live feed.
 
+On top of the pixel regions it draws the reference-style *labelled bounding
+boxes*: a yellow (confirmed) or red (candidate) rectangle around every
+diseased region/tile, each carrying a filled caption of the form
+``Coffee leaf blight Score 0.871``.
+
 Honest by design: color segmentation is a heuristic, not ground truth. It is
-always gated behind the classifier's reliable verdict so it never invents
-disease where the model sees none.
+always gated behind the classifier's verdict so it never invents disease where
+the model sees none. A tile whose score fell below the reporting threshold is
+still drawn, but in red and with its real score attached, so the operator can
+tell a confident finding from a weak candidate at a glance.
 """
 from __future__ import annotations
 
 import logging
+import re
 
 import numpy as np
 
 log = logging.getLogger("drone.perception.disease_marking")
 
+# BGR colours used by the overlay renderer.
+YELLOW = (0, 255, 255)     # confirmed disease
+RED = (0, 0, 255)         # candidate / below-threshold disease
+BROWN = (30, 105, 210)     # brown lesion
+BLACK = (0, 0, 0)         # necrotic lesion
+GREEN = (0, 255, 0)       # healthy / mixed
 
+_REGION_COLOURS = {
+    "yellow": YELLOW,
+    "brown": BROWN,
+    "black": RED,
+    "mixed": GREEN,
+}
+
+
+# --------------------------------------------------------------------- labels
+def pretty_label(name: str | None) -> str:
+    """`Coffee___Leaf blight` -> `Coffee Leaf blight`.
+
+    The model's labels are `Crop___Disease`; the triple underscore is a
+    separator, not part of the name an operator should read.
+    """
+    if not name:
+        return ""
+    text = str(name).replace("___", " ").replace("__", " ").replace("_", " ")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def format_label(class_name: str | None, score: float | None) -> str:
+    """The caption drawn on a bounding box: `Coffee leaf blight Score 0.871`."""
+    name = pretty_label(class_name)
+    if not name:
+        name = "Affected region"
+    if score is None:
+        return name
+    try:
+        value = float(score)
+    except (TypeError, ValueError):
+        return name
+    return f"{name} Score {value:.3f}"
+
+
+def _label_colour(reliable: bool) -> tuple:
+    """Yellow for a confirmed finding, red for a weak candidate."""
+    return YELLOW if reliable else RED
+
+
+# ----------------------------------------------------------------- tile boxes
+def build_tile_boxes(tiles: list[dict], confidence_threshold: float = 0.0,
+                     candidate_floor: float = 0.25,
+                     healthy_keyword: str = "healthy") -> list[dict]:
+    """Turn the classifier's tile list into labelled bounding boxes.
+
+    Each returned box carries the tile's own class name and score, so several
+    boxes on one frame can each name a different disease - exactly what the
+    reference detection images show.
+
+    A tile is included when it is a reliable diseased finding, or when it is a
+    weak candidate whose score is still worth flagging (never below
+    ``candidate_floor``). Healthy tiles are never marked - including tiles
+    whose *candidate* label is a healthy class, which the classifier reports
+    as "Unknown" precisely because the score was too low.
+    """
+    boxes: list[dict] = []
+    floor = max(float(candidate_floor or 0.0),
+                float(confidence_threshold or 0.0) * 0.5)
+    keyword = (healthy_keyword or "").strip().lower()
+    for t in tiles or []:
+        if t.get("healthy"):
+            continue
+        score = float(t.get("confidence") or 0.0)
+        reliable = bool(t.get("reliable"))
+        class_name = (t.get("top_label")
+                      or (t.get("class_name") if t.get("class_name") != "Unknown" else None))
+        if not class_name:
+            continue
+        if keyword and keyword in str(class_name).lower():
+            continue
+        if not reliable and score < floor:
+            continue
+        boxes.append({
+            "x": int(t.get("x", 0)),
+            "y": int(t.get("y", 0)),
+            "w": int(t.get("w", 0)),
+            "h": int(t.get("h", 0)),
+            "class_name": class_name,
+            "score": round(score, 4),
+            "label": format_label(class_name, score),
+            "reliable": reliable,
+            "color": "yellow" if reliable else "mixed",
+        })
+    return boxes
+
+
+# --------------------------------------------------------------- segmentation
 def segment_affected_areas(
     frame: np.ndarray,
-    boxes: list[tuple[int, int, int, int]],
+    boxes: list[tuple[int, int, int, int]] | list[dict],
     min_region_px: int = 25,
     max_regions: int = 8,
 ) -> list[dict]:
@@ -31,8 +133,11 @@ def segment_affected_areas(
     ----------
     frame : np.ndarray
         BGR image (HxWx3 uint8) as captured by the camera.
-    boxes : list of (x, y, w, h)
-        Diseased tile boxes in pixel coordinates.
+    boxes : list of (x, y, w, h) tuples or dicts
+        Diseased tile boxes in pixel coordinates. A dict may also carry
+        ``class_name``, ``score`` and ``reliable``; those are copied onto
+        every region found inside that tile so each box can be labelled with
+        the class and score the classifier produced for it.
     min_region_px : int
         Minimum connected-component size in pixels to report.
     max_regions : int
@@ -44,6 +149,10 @@ def segment_affected_areas(
         x, y, w, h   - bounding box of the affected region (pixels)
         confidence   - 0..1, how much of the box is non-green (diseased color)
         color        - dominant hue category: "yellow", "brown", "black", "mixed"
+        class_name   - the class the classifier assigned to the tile (or None)
+        score        - the classifier's score for the tile (or None)
+        label        - the caption to draw on the box, e.g.
+                       "Coffee leaf blight Score 0.871"
     """
     if frame is None or frame.size == 0:
         return []
@@ -55,7 +164,9 @@ def segment_affected_areas(
     h, w = frame.shape[:2]
     results: list[dict] = []
 
-    for (x, y, tw, th) in boxes:
+    for box in boxes or []:
+        x, y, tw, th, class_name, score, reliable = _box_spec(box)
+
         # Clamp box to frame bounds.
         x0 = max(0, min(x, w - 1))
         y0 = max(0, min(y, h - 1))
@@ -69,15 +180,43 @@ def segment_affected_areas(
         regions = _segment_tile(tile, min_region_px)
         for rx, ry, rw, rh, conf, color in regions[:max_regions]:
             results.append({
-                "x": x0 + rx,
-                "y": y0 + ry,
-                "w": rw,
-                "h": rh,
+                # Plain Python ints: OpenCV returns numpy scalars, which
+                # FastAPI's JSON encoder cannot serialise.
+                "x": int(x0 + rx),
+                "y": int(y0 + ry),
+                "w": int(rw),
+                "h": int(rh),
                 "confidence": round(float(conf), 3),
                 "color": color,
+                "class_name": class_name,
+                "score": score,
+                "label": format_label(class_name, score) if class_name else None,
+                "reliable": reliable,
             })
 
     return results
+
+
+def _box_spec(box) -> tuple:
+    """Normalise a tile box into (x, y, w, h, class_name, score, reliable)."""
+    if isinstance(box, dict):
+        x = int(box.get("x", 0))
+        y = int(box.get("y", 0))
+        w = int(box.get("w", 0))
+        h = int(box.get("h", 0))
+        class_name = box.get("class_name") or box.get("top_label")
+        score = box.get("score", box.get("confidence"))
+        reliable = bool(box.get("reliable", False))
+    else:
+        x, y, w, h = (int(v) for v in tuple(box)[:4])
+        class_name = None
+        score = None
+        reliable = False
+    try:
+        score = round(float(score), 4) if score is not None else None
+    except (TypeError, ValueError):
+        score = None
+    return x, y, w, h, class_name, score, reliable
 
 
 def cv2_cvt_color(frame: np.ndarray):
@@ -149,6 +288,86 @@ def _segment_tile(tile_hsv: np.ndarray, min_region_px: int) -> list[tuple]:
     return regions
 
 
+# ------------------------------------------------------------------- drawing
+def draw_labelled_overlay(
+    frame: np.ndarray,
+    regions: list[dict] | None = None,
+    boxes: list[dict] | None = None,
+    default_label: str | None = None,
+    fill_opacity: float = 0.30,
+) -> np.ndarray:
+    """Return a copy of the frame with labelled affected-area boxes drawn.
+
+    This is the reference-style output: a yellow rectangle around every
+    confirmed diseased region and a red one around weak candidates, each with a
+    filled caption naming the class and its score, e.g.
+    ``Coffee leaf blight Score 0.871``.
+
+    Parameters
+    ----------
+    frame : np.ndarray
+        BGR frame to annotate.
+    regions : list of dict
+        Pixel-level affected regions (output of `segment_affected_areas`).
+    boxes : list of dict
+        Tile-level boxes (output of `build_tile_boxes`).
+    default_label : str | None
+        Caption used when a region carries no label of its own.
+    fill_opacity : float
+        Opacity of the translucent fill drawn under the boxes.
+    """
+    try:
+        import cv2
+    except Exception:
+        return frame
+
+    if frame is None or frame.size == 0:
+        return frame
+
+    out = frame.copy()
+    height, width = out.shape[:2]
+    scale = _font_scale(width, height)
+    thickness = 2 if width >= 480 else 1
+
+    regions = regions or []
+    boxes = boxes or []
+
+    # 1. Translucent fill under the pixel-level regions.
+    if regions:
+        overlay = out.copy()
+        for r in regions:
+            x, y, w, h = _rect(r)
+            if w <= 0 or h <= 0:
+                continue
+            colour = _REGION_COLOURS.get(r.get("color", "mixed"), GREEN)
+            cv2.rectangle(overlay, (x, y), (x + w, y + h), colour, thickness=-1)
+        cv2.addWeighted(overlay, float(fill_opacity), out, 1.0 - float(fill_opacity), 0, out)
+
+    # 2. Tile-level boxes (thin) with their caption.
+    for b in boxes:
+        x, y, w, h = _rect(b)
+        if w <= 0 or h <= 0:
+            continue
+        colour = _label_colour(bool(b.get("reliable")))
+        cv2.rectangle(out, (x, y), (x + w, y + h), colour, thickness=thickness)
+        _draw_tag(cv2, out, b.get("label") or default_label,
+                  x, y, colour, scale, thickness)
+
+    # 3. Pixel-level regions (thick) with their caption.
+    for r in regions:
+        x, y, w, h = _rect(r)
+        if w <= 0 or h <= 0:
+            continue
+        # The border and caption follow the reference style (yellow = confirmed,
+        # red = candidate); the lesion's own hue still tints the fill above.
+        colour = _label_colour(bool(r.get("reliable", True)))
+        cv2.rectangle(out, (x, y), (x + w, y + h), colour, thickness=thickness + 1)
+        _draw_tag(cv2, out, r.get("label") or default_label,
+                  x, y, colour, scale, thickness)
+
+    return out
+
+
 def draw_affected_overlay(
     frame: np.ndarray,
     regions: list[dict],
@@ -156,30 +375,72 @@ def draw_affected_overlay(
     """Return a copy of the frame with affected-area overlays drawn.
 
     Each region gets a semi-transparent colored fill plus a thin border,
-    color-coded by disease hue category.
+    color-coded by disease hue category. Kept for callers that only want the
+    mask; `draw_labelled_overlay` adds the class+score captions.
     """
     try:
         import cv2
     except Exception:
         return frame
 
-    out = frame.copy()
-    color_map = {
-        "yellow": (0, 255, 255),   # BGR: yellow
-        "brown": (30, 105, 210),   # BGR: brown-ish
-        "black": (0, 0, 0),        # BGR: black
-        "mixed": (0, 255, 0),      # BGR: green
-    }
+    if frame is None or frame.size == 0:
+        return frame
 
+    out = frame.copy()
     overlay = out.copy()
-    for r in regions:
-        x, y, w, h = int(r["x"]), int(r["y"]), int(r["w"]), int(r["h"])
+    for r in regions or []:
+        x, y, w, h = _rect(r)
         if w <= 0 or h <= 0:
             continue
-        c = color_map.get(r.get("color", "mixed"), (0, 255, 0))
+        c = _REGION_COLOURS.get(r.get("color", "mixed"), GREEN)
         cv2.rectangle(overlay, (x, y), (x + w, y + h), c, thickness=-1)
         cv2.rectangle(out, (x, y), (x + w, y + h), c, thickness=2)
 
     # Blend the filled overlay at 35% opacity.
     cv2.addWeighted(overlay, 0.35, out, 0.65, 0, out)
     return out
+
+
+# ------------------------------------------------------------------- helpers
+def _rect(item: dict) -> tuple[int, int, int, int]:
+    return (int(item.get("x", 0)), int(item.get("y", 0)),
+            int(item.get("w", 0)), int(item.get("h", 0)))
+
+
+def _font_scale(width: int, height: int) -> float:
+    """Caption size that stays readable on a 640x480 camera frame."""
+    base = min(width, height) or 480
+    return max(0.38, min(0.62, base / 1000.0))
+
+
+def _draw_tag(cv2, img, text: str | None, x: int, y: int,
+              colour: tuple, scale: float, thickness: int) -> None:
+    """Draw a filled caption anchored to the top-left of a bounding box."""
+    if not text:
+        return
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    (tw, th), baseline = cv2.getTextSize(text, font, scale, thickness)
+    pad = 4
+    img_h, img_w = img.shape[:2]
+
+    box_w = tw + 2 * pad
+    box_h = th + baseline + 2 * pad
+
+    bx = max(0, min(int(x), img_w - box_w))
+    by = int(y) - box_h
+    if by < 0:
+        # No room above the box: draw the caption just inside its top edge.
+        by = max(0, min(int(y) + 2, img_h - box_h))
+    if by < 0:
+        by = 0
+
+    cv2.rectangle(img, (bx, by), (bx + box_w, by + box_h), colour, thickness=-1)
+    cv2.putText(img, text, (bx + pad, by + th + pad), font, scale,
+                _text_colour(colour), thickness, cv2.LINE_AA)
+
+
+def _text_colour(colour: tuple) -> tuple:
+    """Black text on bright fills, white text on dark ones."""
+    b, g, r = colour
+    luminance = 0.114 * b + 0.587 * g + 0.299 * r
+    return (0, 0, 0) if luminance > 140 else (255, 255, 255)

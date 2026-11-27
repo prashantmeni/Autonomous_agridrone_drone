@@ -1,5 +1,6 @@
 """FastAPI app: health, drone, missions, boundaries, survey, detections. Dangerous endpoints gated."""
 from __future__ import annotations
+import time
 import uuid
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Depends, Header, UploadFile, File, Form
@@ -17,6 +18,11 @@ LABEL_SUFFIXES = (".txt", ".json", ".labels")
 
 # Upload ceiling, matching the standalone AI module's limit.
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
+
+# Last annotated disease frame, kept so /api/disease/overlay can serve the
+# marked-up image (labelled bounding boxes) that matches the last analysis
+# instead of re-scanning the live frame and inventing boxes for it.
+_OVERLAY_CACHE: dict = {"png": None, "at": 0.0, "label": None}
 
 
 def _strip_label_suffix(name: str) -> str:
@@ -496,11 +502,16 @@ def create_app(drone_app) -> FastAPI:
         """
         import asyncio
         import cv2
+        import time
         from pathlib import Path
         from datetime import datetime
         from ..runtime import get_services
         from ..perception import crop_ai
-        from ..perception.disease_marking import segment_affected_areas, draw_affected_overlay
+        from ..perception.disease_marking import (
+            build_tile_boxes,
+            draw_labelled_overlay,
+            segment_affected_areas,
+        )
 
         cfg = drone_app.cfg.disease_detection
         want_mark = False
@@ -540,8 +551,8 @@ def create_app(drone_app) -> FastAPI:
             raise HTTPException(500, f"could not read frame: {e}")
 
         try:
-            result = await asyncio.to_thread(
-                crop_ai.analyze,
+            result, analysed_frame = await asyncio.to_thread(
+                crop_ai.analyze_coalesced,
                 frame, cfg.model_path, cfg.confidence_threshold,
                 source=source, image_path=image_path,
                 high_threshold=cfg.confidence_high,
@@ -552,20 +563,45 @@ def create_app(drone_app) -> FastAPI:
             raise HTTPException(503, str(e))
 
         result["source"] = source
+        # Diagnostics: how many requests were folded into an existing scan.
+        result["scan_coalesced_count"] = crop_ai.analysis_coalesced_count()
 
-        # --- Affected-area segmentation on diseased tiles -------------------
+        # --- Affected-area marking ------------------------------------------
+        # The classifier reports *that* a tile is diseased; the marking layer
+        # turns that into the reference-style labelled bounding boxes: a
+        # yellow box for a confirmed finding, a red one for a weak candidate,
+        # each captioned with the class and the score it was given.
         tiles = result.get("tiles") or []
-        diseased_tiles = [t for t in tiles
-                          if t.get("reliable") and not t.get("healthy")]
-        if diseased_tiles:
-            tile_boxes = [(int(t["x"]), int(t["y"]), int(t["w"]), int(t["h"]))
-                          for t in diseased_tiles]
-            regions = segment_affected_areas(frame, tile_boxes)
-            result["affected_areas"] = regions
-            # Also attach a full-frame overlay image (base85 is too large for
-            # JSON; the dashboard requests it separately via /api/disease/overlay
-            # when it wants to render the mask).
-            result["affected_overlay_available"] = True
+        threshold = float(cfg.confidence_threshold or 0.0)
+        disease_boxes = build_tile_boxes(tiles, confidence_threshold=threshold)
+        result["disease_boxes"] = disease_boxes
+
+        regions: list = []
+        if disease_boxes:
+            # Colour-segment inside every marked tile to find the actual
+            # lesions; each region inherits its tile's class and score.
+            regions = segment_affected_areas(analysed_frame, disease_boxes)
+        result["affected_areas"] = regions
+        result["affected_overlay_available"] = bool(disease_boxes)
+
+        # Annotated frame: labelled boxes burned in, exactly like the stored
+        # capture the operator downloads.
+        annotated = draw_labelled_overlay(
+            analysed_frame,
+            regions=regions,
+            boxes=disease_boxes,
+            default_label=None,
+        )
+
+        # Cache the marked-up frame for /api/disease/overlay.
+        try:
+            ok, buf = cv2.imencode(".png", annotated)
+            if ok:
+                _OVERLAY_CACHE["png"] = buf.tobytes()
+                _OVERLAY_CACHE["at"] = time.time()
+                _OVERLAY_CACHE["label"] = result.get("top_label")
+        except Exception as e:  # noqa: BLE001
+            log.debug("could not cache disease overlay: %s", e)
 
         # --- Persist diseased captures to disk ------------------------------
         stored_path = None
@@ -579,7 +615,9 @@ def create_app(drone_app) -> FastAPI:
                 cap_dir.mkdir(parents=True, exist_ok=True)
                 fname = f"disease_{datetime.now():%Y%m%d_%H%M%S}_{int(result.get('confidence',0)*100)}.jpg"
                 fpath = cap_dir / fname
-                ok, buf = cv2.imencode(".jpg", frame,
+                # Store the *marked* frame so the saved picture carries the
+                # labelled affected areas.
+                ok, buf = cv2.imencode(".jpg", annotated,
                                        [int(cv2.IMWRITE_JPEG_QUALITY), 85])
                 if ok:
                     fpath.write_bytes(buf.tobytes())
@@ -620,25 +658,35 @@ def create_app(drone_app) -> FastAPI:
 
     @app.get("/api/disease/overlay")
     async def disease_overlay():
-        """Return the most recent affected-area overlay as a PNG.
+        """Return the marked-up disease frame as a PNG.
 
-        The live view polls this when disease is detected so it can render
-        pixel-level affected regions over the camera feed.
+        The image carries the labelled bounding boxes (class + score) burned
+        in, exactly like the stored capture, so it matches the reference
+        detection pictures.
         """
+        from fastapi.responses import Response
+
+        png = _OVERLAY_CACHE.get("png")
+        if png:
+            return Response(content=png, media_type="image/png",
+                            headers={"Cache-Control": "no-store"})
+
+        # Nothing analysed yet: fall back to a whole-frame colour scan so the
+        # operator still gets a hint, labelled with whatever class we know.
         import cv2
         from ..runtime import get_services
+        from ..perception.disease_marking import (
+            draw_labelled_overlay,
+            segment_affected_areas,
+        )
+
         svc = get_services(drone_app)
         svc.start()
         frame = svc.camera.frame()
         if frame is None:
             raise HTTPException(503, "CAMERA_UNAVAILABLE")
-        # Re-run segmentation on the latest frame's diseased tiles from the
-        # last analysis. We don't store the last frame, so segment whatever
-        # diseased-looking regions exist in the current frame using a whole-
-        # frame color scan (no classifier gate here — it's an overlay hint).
-        from ..perception.disease_marking import segment_affected_areas
+
         h, w = frame.shape[:2]
-        # Scan the whole frame in a grid for affected color regions.
         tile_w = max(64, w // 4)
         tile_h = max(64, h // 4)
         boxes = []
@@ -647,12 +695,15 @@ def create_app(drone_app) -> FastAPI:
                 boxes.append((x, y, min(tile_w, w - x), min(tile_h, h - y)))
         regions = segment_affected_areas(frame, boxes,
                                          min_region_px=100, max_regions=20)
-        out = draw_affected_overlay(frame, regions)
+        out = draw_labelled_overlay(frame, regions=regions,
+                                    default_label="Affected region")
         ok, buf = cv2.imencode(".png", out)
         if not ok:
             raise HTTPException(500, "could not encode overlay")
-        from fastapi.responses import Response
-        return Response(content=buf.tobytes(), media_type="image/png")
+        _OVERLAY_CACHE["png"] = buf.tobytes()
+        _OVERLAY_CACHE["at"] = time.time()
+        return Response(content=buf.tobytes(), media_type="image/png",
+                        headers={"Cache-Control": "no-store"})
 
 
     @app.get("/api/missions")

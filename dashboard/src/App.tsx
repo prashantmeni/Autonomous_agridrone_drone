@@ -20,6 +20,14 @@ import { api } from "./services/api";
 const VALID_VIEWS: ViewId[] = ["drone", "live", "survey", "crop", "disease", "health", "logs"];
 
 const initialView = (): ViewId => {
+  // A ?view=<id> query parameter wins so a specific page can be linked/bookmarked
+  // (handy for the Survey planner on a phone or a second screen).
+  try {
+    const fromUrl = new URLSearchParams(window.location.search).get("view");
+    if (fromUrl && (VALID_VIEWS as string[]).includes(fromUrl)) return fromUrl as ViewId;
+  } catch {
+    /* ignore storage errors */
+  }
   try {
     const saved = localStorage.getItem("agridrone_view");
     if (saved && (VALID_VIEWS as string[]).includes(saved)) return saved as ViewId;
@@ -36,6 +44,9 @@ export default function App() {
     setView(v);
     try {
       localStorage.setItem("agridrone_view", v);
+      const url = new URL(window.location.href);
+      url.searchParams.set("view", v);
+      window.history.replaceState(null, "", url.toString());
     } catch {
       /* ignore storage errors */
     }

@@ -13,7 +13,10 @@ from __future__ import annotations
 import logging
 import sys
 import threading
+import time
 from pathlib import Path
+
+import numpy as np
 
 log = logging.getLogger("drone.perception.crop_ai")
 
@@ -383,6 +386,82 @@ def _pretty_label(name: str | None) -> str:
     if not name:
         return ""
     return name.replace("___", " ").replace("__", " ").strip()
+
+
+# ------------------------------------------------------- single-flight guard
+class _SingleFlight:
+    """Coalesce concurrent analyses into one running scan.
+
+    A tiled scan of a 640x480 frame costs roughly 40 s on a Raspberry Pi, so
+    several overlapping scans peg the CPU, starve the camera thread and can
+    trip the under-voltage warning. The first caller does the work; every
+    caller that arrives while it is running waits for that result instead of
+    starting a scan of its own.
+    """
+
+    def __init__(self, wait_timeout_s: float = 180.0):
+        self._cond = threading.Condition()
+        self._running = False
+        self._result = None
+        self._wait_timeout_s = wait_timeout_s
+        self.coalesced = 0
+
+    def run(self, fn):
+        """Run `fn` alone; concurrent callers share its result."""
+        with self._cond:
+            if self._running:
+                # A scan is already in flight: wait for it and reuse its result.
+                self.coalesced += 1
+                self._cond.wait(timeout=self._wait_timeout_s)
+                if not self._running:
+                    return self._result
+                log.warning("single-flight wait timed out; running an extra scan")
+            self._running = True
+
+        try:
+            result = fn()
+        except BaseException:
+            with self._cond:
+                self._running = False
+                self._cond.notify_all()
+            raise
+
+        with self._cond:
+            self._result = result
+            self._running = False
+            self._cond.notify_all()
+        return result
+
+    @property
+    def busy(self) -> bool:
+        with self._cond:
+            return self._running
+
+
+_ANALYSIS = _SingleFlight()
+
+
+def analyze_coalesced(frame, model_path, confidence_threshold: float, **kwargs):
+    """Run `analyze` under the single-flight guard.
+
+    Returns `(result, analysed_frame)`. The analysed frame is the one the
+    result was actually computed from, so callers that draw overlays or store
+    captures annotate the matching image rather than a different one.
+    """
+    def _work():
+        return (analyze(frame, model_path, confidence_threshold, **kwargs), frame)
+
+    return _ANALYSIS.run(_work)
+
+
+def analysis_busy() -> bool:
+    """True while a scan is running (used for diagnostics)."""
+    return _ANALYSIS.busy
+
+
+def analysis_coalesced_count() -> int:
+    """How many calls were folded into an existing scan."""
+    return _ANALYSIS.coalesced
 
 
 def _note_for(data: dict, healthy_keyword: str) -> str | None:

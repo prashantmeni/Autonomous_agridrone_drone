@@ -8,26 +8,13 @@ interface MissionPlannerProps {
   telemetry: TelemetryData;
 }
 
-const SAMPLE_FIELD_GEOJSON = {
-  type: "Polygon",
-  coordinates: [
-    [
-      [77.5940, 12.9710],
-      [77.5960, 12.9710],
-      [77.5962, 12.9725],
-      [77.5938, 12.9725],
-      [77.5940, 12.9710],
-    ],
-  ],
-};
-
 export const MissionPlanner: React.FC<MissionPlannerProps> = ({ telemetry }) => {
-  const [boundaryName, setBoundaryName] = useState<string>("Untitled field");
+  const [activeBoundary, setActiveBoundary] = useState<any>(null);
+  const [boundaryName, setBoundaryName] = useState<string>("");
   const [altitude, setAltitude] = useState<number>(20);
   const [speed, setSpeed] = useState<number>(5);
   const [overlap, setOverlap] = useState<number>(0.7);
-
-  const [activeBoundary, setActiveBoundary] = useState<any>(SAMPLE_FIELD_GEOJSON);
+  const [customBoundaryGeojson, setCustomBoundaryGeojson] = useState<string>("");
   const [surveyPlan, setSurveyPlan] = useState<{
     waypoints: { lat: number; lon: number; alt: number }[];
     lines: [number, number][][];
@@ -64,14 +51,19 @@ export const MissionPlanner: React.FC<MissionPlannerProps> = ({ telemetry }) => 
   };
 
   useEffect(() => {
-    generateSurvey();
+    // Auto-generate survey only if there's already a boundary loaded
+    // (e.g., from custom GeoJSON import). Leave blank for QGC-style workflow
+    // where the pilot draws the boundary on map first.
+    if (activeBoundary) {
+      generateSurvey();
+    }
     api.listMissions().then(setSavedMissions).catch(() => {});
     // Poll real supervision state rather than assuming a start request worked.
     const poll = () => api.getActiveMission().then(setMission).catch(() => {});
     poll();
     const id = setInterval(poll, 1500);
     return () => clearInterval(id);
-  }, []);
+  }, [activeBoundary]);
 
   const handleUploadAndSave = async () => {
     if (!surveyPlan || surveyPlan.waypoints.length === 0) return;
@@ -110,6 +102,46 @@ export const MissionPlanner: React.FC<MissionPlannerProps> = ({ telemetry }) => 
     }
   };
 
+  // Load custom boundary from pasted GeoJSON
+  const loadCustomBoundary = () => {
+    try {
+      const parsed = JSON.parse(customBoundaryGeojson);
+      // Accept either a GeoJSON Feature or FeatureCollection with a geometry
+      let geometry;
+      if (parsed.type === "Feature" && parsed.geometry) {
+        geometry = parsed.geometry;
+      } else if (parsed.type === "FeatureCollection" && parsed.features) {
+        const firstFeature = parsed.features[0];
+        if (firstFeature && firstFeature.geometry) {
+          geometry = firstFeature.geometry;
+        }
+      }
+      if (geometry && geometry.type && geometry.coordinates) {
+        // Convert to the boundary geojson format expected by the planner
+        const poly = {
+          type: "Polygon",
+          coordinates: geometry.coordinates,
+        };
+        setActiveBoundary(poly);
+        setCustomBoundaryGeojson("");
+        setStatusMsg({
+          text: "Custom boundary loaded successfully",
+          type: "success",
+        });
+      } else {
+        setStatusMsg({
+          text: "Invalid GeoJSON: no polygon geometry found",
+          type: "error",
+        });
+      }
+    } catch (e: any) {
+      setStatusMsg({
+        text: `Failed to parse GeoJSON: ${e.message}`,
+        type: "error",
+      });
+    }
+  };
+
   return (
     <div style={{ display: "flex", height: "100%", width: "100%", overflow: "hidden" }}>
       {/* Map View showing planned path */}
@@ -119,6 +151,13 @@ export const MissionPlanner: React.FC<MissionPlannerProps> = ({ telemetry }) => 
           boundaryGeojson={activeBoundary}
           surveyWaypoints={surveyPlan?.waypoints || []}
           surveyLines={surveyPlan?.lines || []}
+          isDrawingBoundary={true}
+          onAddPoint={(lat: number, lon: number) => {
+            setStatusMsg({
+              text: `Boundary point added: ${lat.toFixed(6)}, ${lon.toFixed(6)}`,
+              type: "success",
+            });
+          }}
         />
       </div>
 
@@ -166,6 +205,7 @@ export const MissionPlanner: React.FC<MissionPlannerProps> = ({ telemetry }) => 
             <button
               className="btn btn-sm btn-secondary"
               onClick={() => generateSurvey()}
+              disabled={!activeBoundary}
             >
               <RefreshCw size={12} /> Replan
             </button>
@@ -182,6 +222,34 @@ export const MissionPlanner: React.FC<MissionPlannerProps> = ({ telemetry }) => 
             <p style={{ fontSize: "0.68rem", color: "var(--text-dim)", marginTop: 4 }}>
               Default boundary is a sample polygon — replace with your field before flying.
             </p>
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">Custom Boundary (GeoJSON)</label>
+            <textarea
+              className="form-control"
+              rows={3}
+              placeholder='Paste GeoJSON Feature or FeatureCollection here, e.g.: {"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[...]]]}}'
+              value={customBoundaryGeojson}
+              onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setCustomBoundaryGeojson(e.target.value)}
+            />
+            <button
+              className="btn btn-sm btn-primary"
+              onClick={() => loadCustomBoundary()}
+              disabled={!customBoundaryGeojson.trim()}
+            >
+              <MapPin size={12} /> Load
+            </button>
+            <small style={{ color: "var(--text-muted)", fontSize: "0.65rem" }}>
+              GeoJSON Feature or FeatureCollection
+            </small>
+          </div>
+
+          <div style={{ marginTop: 8 }}>
+            <small style={{ color: "var(--text-dim)" }}>
+              Current boundary source:{" "}
+              <strong>{customBoundaryGeojson.trim() ? "Custom (pasted)" : activeBoundary ? "Custom polygon" : "No boundary"}</strong>
+            </small>
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>

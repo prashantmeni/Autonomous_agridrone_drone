@@ -45,14 +45,18 @@ class CropAIMonitor:
         frame = svc.camera.frame()
         if frame is None or getattr(frame, "size", 0) == 0:
             return None
-        return await asyncio.to_thread(
-            crop_ai.analyze,
+        # Single-flight: a dashboard request that arrives mid-scan waits for
+        # this result instead of starting a second one, so the Pi never runs
+        # several tiled scans at once.
+        result, _ = await asyncio.to_thread(
+            crop_ai.analyze_coalesced,
             frame,
             self.cfg.model_path,
             self.cfg.confidence_threshold,
             source="camera",
             tiled=True,
         )
+        return result
 
     async def _handle(self, result: dict) -> None:
         reliable = bool(result.get("reliable"))

@@ -85,6 +85,7 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
   const [liveScan, setLiveScan] = useState<DiseaseAnalysis | null>(null);
   const [autoScan, setAutoScan] = useState(true);
   const [scanning, setScanning] = useState(false);
+  const [capturing, setCapturing] = useState(false);
   const [view, setView] = useState({ w: 0, h: 0 });
   const scanBusy = useRef(false);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -144,11 +145,43 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
     };
   }, []);
 
-  const toggleRecord = async () => {
+  /**
+   * Photo capture and video recording are one action: the operator takes a
+   * photo, and the recorder starts with it. Recording is never started on its
+   * own - it is bound to the photo capture.
+   */
+  const takePhotoAndRecord = async () => {
+    setCapturing(true);
     try {
-      const res = await api.toggleRecord("toggle");
-      if (res.recording) notify(`Recording started${res.path ? ` → ${res.path}` : ""}`, "success");
-      else notify("Recording stopped", "warning");
+      // 1. Capture the photo.
+      const res = await fetch(api.snapshotUrl());
+      if (!res.ok) throw new Error("snapshot unavailable");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `photo_${Date.now()}.jpg`;
+      a.click();
+      URL.revokeObjectURL(url);
+      notify("Photo captured", "success");
+
+      // 2. Start the recording that goes with it (never toggle it off here).
+      const rec = await api.toggleRecord("start");
+      if (rec.recording) {
+        notify(`Recording started${rec.path ? ` → ${rec.path}` : ""}`, "success");
+      }
+      setCam(await api.getCameraStatus().catch(() => cam));
+    } catch (e: any) {
+      notify(`Capture failed: ${e.message}`, "error");
+    } finally {
+      setCapturing(false);
+    }
+  };
+
+  const stopRecording = async () => {
+    try {
+      await api.toggleRecord("stop");
+      notify("Recording stopped", "warning");
       setCam(await api.getCameraStatus().catch(() => cam));
     } catch (e: any) {
       notify(`Recorder: ${e.message}`, "error");
@@ -234,6 +267,8 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
   }, [autoScan, live]);
 
   const tiles = liveScan?.tiles ?? [];
+  const diseaseBoxes = liveScan?.disease_boxes ?? [];
+  const affectedAreas = liveScan?.affected_areas ?? [];
   const frameW = liveScan?.image_quality?.metrics?.width || cam?.width || 0;
   const frameH = liveScan?.image_quality?.metrics?.height || cam?.height || 0;
   const scale =
@@ -296,7 +331,7 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
       />
 
       {/* Live affected-area overlay: tile boxes mapped through object-fit */}
-      {autoScan && live && scale > 0 && tiles.length > 0 && (
+      {autoScan && live && scale > 0 && (tiles.length > 0 || diseaseBoxes.length > 0 || affectedAreas.length > 0) && (
         <div className="tile-overlay" aria-hidden="true">
           {tiles.map((t, i) => {
             const state = tileState(t);
@@ -319,15 +354,33 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
               </div>
             );
           })}
+
+          {/* Labelled bounding boxes around diseased tiles (class + score),
+              matching the reference detection images. */}
+          {diseaseBoxes.map((b, i) => (
+            <div
+              key={`db-${b.x}:${b.y}:${i}`}
+              className={`disease-box ${b.reliable ? "confirmed" : "candidate"}`}
+              style={{
+                left: offX + b.x * scale,
+                top: offY + b.y * scale,
+                width: Math.max(1, b.w * scale),
+                height: Math.max(1, b.h * scale),
+              }}
+            >
+              <span className="disease-tag">{b.label}</span>
+            </div>
+          ))}
+
           {/* Pixel-level affected-area regions (color-segmented within diseased tiles) */}
-          {(liveScan?.affected_areas ?? []).map((r, i) => {
+          {affectedAreas.map((r, i) => {
             const colorMap: Record<string, string> = {
               yellow: "#facc15",
               brown: "#a16207",
               black: "#ef4444",
               mixed: "#22c55e",
             };
-            const borderColor = colorMap[r.color] || "#22c55e";
+            const borderColor = r.reliable === false ? "#ef4444" : colorMap[r.color] || "#22c55e";
             return (
               <div
                 key={`aa-${i}`}
@@ -341,8 +394,10 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
                   boxShadow: `0 0 8px ${borderColor}`,
                   background: "rgba(0,0,0,0.35)",
                 }}
-                title={`${r.color} · ${Math.round(r.confidence * 100)}%`}
-              />
+                title={r.label || `${r.color} · ${Math.round(r.confidence * 100)}%`}
+              >
+                {r.label && <span className="disease-tag">{r.label}</span>}
+              </div>
             );
           })}
         </div>
@@ -385,10 +440,21 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
             <Scan size={12} />
             {analyzing ? "Analyzing…" : "Analyze"}
           </button>
-          <button className="chip-btn" onClick={toggleRecord} title="Start / stop video recording">
-            <Circle size={9} fill={recording ? "#ef4444" : "#94a3b8"} />
-            {recording ? "Stop" : "Record"}
+          <button
+            className="chip-btn"
+            onClick={takePhotoAndRecord}
+            disabled={capturing}
+            title="Capture a photo and record the video with it"
+          >
+            <Camera size={12} />
+            {capturing ? "Capturing…" : "Photo + Record"}
           </button>
+          {recording && (
+            <button className="chip-btn" onClick={stopRecording} title="Stop the video recording">
+              <Circle size={9} fill="#ef4444" />
+              Stop
+            </button>
+          )}
           <button className="chip-btn" onClick={snapshot} title="Save a snapshot">
             <Camera size={12} />
           </button>

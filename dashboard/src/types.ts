@@ -310,6 +310,27 @@ export interface AffectedArea {
   h: number;
   confidence: number;
   color: "yellow" | "brown" | "black" | "mixed";
+  /** Class the classifier assigned to the tile this region came from. */
+  class_name?: string | null;
+  /** Classifier score for the tile (0..1). */
+  score?: number | null;
+  /** Caption to draw on the box, e.g. "Coffee leaf blight Score 0.871". */
+  label?: string | null;
+  /** True when the classifier's score passed the reporting threshold. */
+  reliable?: boolean;
+}
+
+/** A labelled bounding box around a diseased tile, as drawn on the frame. */
+export interface DiseaseBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  class_name: string;
+  score: number;
+  label: string;
+  reliable: boolean;
+  color: "yellow" | "mixed";
 }
 
 export interface DiseaseAnalysis {
@@ -360,6 +381,8 @@ export interface DiseaseAnalysis {
   };
   /** Pixel-level affected regions within diseased tiles (leaf-level marking). */
   affected_areas?: AffectedArea[];
+  /** Labelled bounding boxes around diseased tiles (class + score). */
+  disease_boxes?: DiseaseBox[];
   /** True when /api/disease/overlay can return a mask PNG for this frame. */
   affected_overlay_available?: boolean;
   /** Absolute path of the stored capture on the SD card (if auto-stored). */

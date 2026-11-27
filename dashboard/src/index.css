@@ -163,6 +163,12 @@ body {
 .card-title { font-size: 0.88rem; font-weight: 600; color: var(--text-main); display: flex; align-items: center; gap: 8px; }
 .map-wrapper { position: relative; width: 100%; height: 100%; overflow: hidden; }
 .leaflet-container { width: 100%; height: 100%; background: #060910 !important; }
+/* Key-free dark basemap: invert a plain street raster so the map matches the
+   dark GCS theme without any key-gated tile provider (CARTO now watermarks
+   anonymous tiles with "API KEY REQUIRED"). */
+.leaflet-container .agdrone-dark-tiles img {
+  filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.95) saturate(0.75);
+}
 .map-floating-panel {
   position: absolute; top: 14px; left: 14px; z-index: 1000;
   background: rgba(10, 15, 30, 0.9); backdrop-filter: blur(14px);
@@ -476,6 +482,46 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
 @keyframes pulse-affected {
   0%, 100% { opacity: 0.85; box-shadow: 0 0 6px currentColor; }
   50% { opacity: 1; box-shadow: 0 0 14px currentColor; }
+}
+
+/* Labelled bounding boxes around diseased areas — class name + score,
+   styled like the reference detection images (yellow = confirmed, red = candidate). */
+.disease-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #facc15;
+  border-radius: 2px;
+  pointer-events: none;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.45), inset 0 0 22px rgba(250, 204, 21, 0.12);
+  transition: left 0.25s linear, top 0.25s linear, width 0.25s linear, height 0.25s linear;
+}
+.disease-box.candidate {
+  border-color: #ef4444;
+  border-style: dashed;
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.45), inset 0 0 22px rgba(239, 68, 68, 0.12);
+}
+.disease-tag {
+  position: absolute;
+  left: 0;
+  top: -1.05em;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: #facc15;
+  color: #111827;
+  border-radius: 2px;
+  padding: 1px 4px;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+}
+.disease-box.candidate .disease-tag,
+.affected-box .disease-tag {
+  background: #ef4444;
+  color: #fff;
 }
 
 .chip-ok { color: #34d399; border-color: rgba(16, 185, 129, 0.35); }

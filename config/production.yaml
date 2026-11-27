@@ -1,6 +1,10 @@
 environment: production
 mavlink:
-  connection: ${MAVLINK_CONNECTION:/dev/ttyACM0}
+  # The Pixhawk's TELEM port is wired to the Pi's GPIO UART (pins 14/15).
+  # /dev/serial0 is the miniuart-bt overlay alias for /dev/ttyAMA0; the
+  # connection layer probes the baud rate itself. Override with
+  # MAVLINK_CONNECTION=/dev/ttyACM0 to use the USB cable instead.
+  connection: ${MAVLINK_CONNECTION:/dev/serial0}
   baud: 115200
   # The flight controller's TELEM port runs at 57600 on this bench and only
   # sends a heartbeat about once a second. The connection probes the common
@@ -24,7 +28,13 @@ camera:
 obstacle_avoidance:
   enabled: false
 precision_landing:
-  enabled: false
+  # ArUco vision servoing onto the charging pad. The detector reports its own
+  # availability honestly, so a missing cv2.aruco shows up as a diagnostic
+  # rather than a silent failure.
+  enabled: true
+  marker_type: aruco
+  max_descent_speed_mps: 0.8
+  marker_lost_timeout_s: 2.0
 disease_detection:
   enabled: true
   # Raspberry Pi build of the same India v1 model. The shipped ONNX stores the
@@ -42,9 +52,16 @@ disease_detection:
   #     --src ai_disease_detection/models/india_v1.onnx \
   #     --dst ai_disease_detection/models/india_v1_fast.onnx --convert fc2
   model_path: "ai_disease_detection/models/india_v1_fast.onnx"
-  # Auto-store diseased captures to the SD card. Point capture_dir at the
-  # mounted SD card on the Pi (e.g. /media/agridrone/disease_captures).
-  capture_dir: ""
+  # A tiled scan of a 640x480 frame costs ~40 s on this Pi, so the monitor
+  # sleeps this long on top of the scan itself. Overlapping scans are
+  # prevented in code (single-flight), which keeps the CPU and the 5 V rail
+  # within limits.
+  inference_interval_s: 20
+  # Auto-store diseased captures to the SD card. On this Pi the root
+  # filesystem is the SD card (mmcblk0), so the captures land on it under the
+  # project's data directory. Point this at a mounted removable card (e.g.
+  # /media/agridrone/disease_captures) when one is used.
+  capture_dir: "${DRONE_CAPTURE_DIR:/home/agridrone/agridrone/data/disease_captures}"
   auto_store_diseased: true
 safety:
   minimum_battery_percent: 25
