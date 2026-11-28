@@ -16,6 +16,11 @@ always gated behind the classifier's verdict so it never invents disease where
 the model sees none. A tile whose score fell below the reporting threshold is
 still drawn, but in red and with its real score attached, so the operator can
 tell a confident finding from a weak candidate at a glance.
+
+A second gate keeps the boxes on the crop: a finding is only reported when
+the tile actually holds living vegetation. The classifier reads "coffee leaf
+rust" on a white wall as readily as on a real leaf, and a dark backdrop
+looks just as diseased to a colour threshold as a necrotic patch does.
 """
 from __future__ import annotations
 
