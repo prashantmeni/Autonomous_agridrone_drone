@@ -224,6 +224,38 @@ def test_an_unreadable_frame_yields_no_boxes():
     assert filter_disease_boxes(np.zeros((0, 0, 3), np.uint8), boxes) == []
 
 
+def test_a_rust_coloured_leaf_still_counts_as_a_crop():
+    """A yellow/rust leaf must not be rejected as a background."""
+    frame = np.zeros((480, 640, 3), np.uint8)
+    frame[:] = (40, 130, 210)          # orange-brown (rust) foliage
+    boxes = build_tile_boxes([_tile(0, 0, score=0.9)], confidence_threshold=0.6)
+    assert len(filter_disease_boxes(frame, boxes)) == 1
+
+
+def test_a_weak_unlocalised_tile_gets_no_big_box():
+    """A low-confidence tile with no region must not be drawn as a big box.
+
+    This is the case that produced the huge red rectangle over the wall.
+    """
+    frame = _leaf_with_lesions()
+    boxes = build_tile_boxes(
+        [_tile(0, 0, score=0.45, reliable=False)], confidence_threshold=0.6)
+    assert boxes, "the weak candidate is still reported in the API"
+    out = draw_labelled_overlay(frame, regions=[], boxes=boxes)
+    # No full-strength yellow or red rectangle was burned into the frame.
+    yellow = np.all(out == np.array([0, 255, 255]), axis=-1).sum()
+    red = np.all(out == np.array([0, 0, 255]), axis=-1).sum()
+    assert yellow < 200 and red < 200
+
+
+def test_a_confident_unlocalised_tile_still_gets_a_labelled_box():
+    frame = _leaf_with_lesions()
+    boxes = build_tile_boxes([_tile(0, 0, score=0.9)], confidence_threshold=0.6)
+    out = draw_labelled_overlay(frame, regions=[], boxes=boxes)
+    yellow = np.all(out == np.array([0, 255, 255]), axis=-1).sum()
+    assert yellow > 200, "the confirmed tile should carry a labelled box"
+
+
 # -------------------------------------------------------------------- drawing
 def test_caption_is_drawn_on_the_region_not_on_the_tile():
     """The label must sit on the lesion, not on the 224x224 tile corner."""

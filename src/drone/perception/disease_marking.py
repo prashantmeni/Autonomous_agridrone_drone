@@ -136,15 +136,34 @@ def build_tile_boxes(tiles: list[dict], confidence_threshold: float = 0.0,
 
 
 # --------------------------------------------------------------- segmentation
-def _vegetation_mask(tile_hsv: np.ndarray) -> np.ndarray:
+def _hsv_channels(tile_hsv: np.ndarray):
+    hue = tile_hsv[..., 0].astype(np.int16)
+    sat = tile_hsv[..., 1].astype(np.int16)
+    val = tile_hsv[..., 2].astype(np.int16)
+    return hue, sat, val
+
+
+def _green_mask(tile_hsv: np.ndarray) -> np.ndarray:
     """Living green tissue. Healthy leaf is strongly saturated green; a pale
     wall stays weakly saturated even when it looks greenish on screen, so the
     saturation floor is what separates a crop surface from a backdrop.
     """
-    hue = tile_hsv[..., 0].astype(np.int16)
-    sat = tile_hsv[..., 1].astype(np.int16)
-    val = tile_hsv[..., 2].astype(np.int16)
+    hue, sat, val = _hsv_channels(tile_hsv)
     return ((hue >= 35) & (hue <= 95) & (sat > 70) & (val > 45)).astype(np.uint8)
+
+
+def _foliage_mask(tile_hsv: np.ndarray) -> np.ndarray:
+    """Anything that could be crop tissue: green leaves, chlorotic (yellow)
+    leaves and rust-coloured (orange-brown) leaves.
+
+    Used only to decide whether a tile holds a crop at all. A lesion test
+    still insists on living green around it, so soil and pots are not
+    mistaken for disease.
+    """
+    hue, sat, val = _hsv_channels(tile_hsv)
+    green = (hue >= 35) & (hue <= 95) & (sat > 70) & (val > 45)
+    warm = (hue >= 8) & (hue <= 42) & (sat > 90) & (val > 50)
+    return (green | warm).astype(np.uint8)
 
 
 def filter_disease_boxes(
@@ -178,8 +197,8 @@ def filter_disease_boxes(
         tile = hsv[y0:y1, x0:x1]
         if tile.size == 0:
             continue
-        green = _vegetation_mask(tile)
-        if float(green.sum()) / float(tile.shape[0] * tile.shape[1]) >= min_surface_fraction:
+        foliage = _foliage_mask(tile)
+        if float(foliage.sum()) / float(tile.shape[0] * tile.shape[1]) >= min_surface_fraction:
             kept.append(box)
     return kept
 
@@ -313,12 +332,13 @@ def _segment_tile(tile_hsv: np.ndarray, min_region_px: int) -> list[tuple]:
     # Living green tissue. Healthy leaf is strongly saturated green; a pale
     # wall stays weakly saturated even when it looks greenish on screen, so
     # the saturation floor is what separates a crop surface from a backdrop.
-    green = _vegetation_mask(tile_hsv)
+    green = _green_mask(tile_hsv)
 
-    # A tile with no vegetation in it is not a crop surface (wall, floor,
-    # sky, the dark area around a leaf). Marking lesions there would report
-    # the backdrop as disease.
-    if float(green.sum()) / tile_area < _MIN_VEGETATION_FRACTION:
+    # A tile with no crop in it is not a crop surface (wall, floor, sky, the
+    # dark area around a leaf). Marking lesions there would report the
+    # backdrop as disease.
+    foliage = _foliage_mask(tile_hsv)
+    if float(foliage.sum()) / tile_area < _MIN_VEGETATION_FRACTION:
         return []
 
     # Diseased leaf tissue tends to be:
@@ -459,15 +479,22 @@ def draw_labelled_overlay(
     # A tile rectangle is 224x224 pixels - drawing it with a caption produces
     # a huge box that covers a quarter of the frame, not the lesion. So a
     # tile that yielded a pixel-level region is only outlined as faint
-    # context; the tight region box below carries the caption. A tile with no
-    # region at all keeps the full labelled box: we know the disease is
-    # there, we simply could not localise it.
+    # context; the tight region box below carries the caption.
+    #
+    # A tile with no region at all is an *unlocalised* finding: we know the
+    # classifier saw something but could not point at it. That only earns a
+    # full labelled box when the classifier was confident - a weak guess
+    # gets a faint outline only, never a big box.
     for b in boxes:
         x, y, w, h = _rect(b)
         if w <= 0 or h <= 0:
             continue
         colour = _label_colour(bool(b.get("reliable")))
         if regions and _tile_has_region(b, regions):
+            cv2.rectangle(out, (x, y), (x + w, y + h),
+                          _context_colour(colour), thickness=1)
+            continue
+        if not b.get("reliable"):
             cv2.rectangle(out, (x, y), (x + w, y + h),
                           _context_colour(colour), thickness=1)
             continue

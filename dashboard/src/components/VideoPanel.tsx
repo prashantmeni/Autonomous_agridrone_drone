@@ -345,17 +345,24 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
         if (tileMarks.get(tileKey) !== "diseased") tileMarks.set(tileKey, mark);
       });
       if (!inside.length) {
-        out.push({
-          key: `t${bi}`,
-          x: b.x,
-          y: b.y,
-          w: b.w,
-          h: b.h,
-          label: b.label,
-          reliable: b.reliable,
-          fill: b.reliable ? REGION_FILL.yellow : REGION_FILL.black,
-        });
-        tileMarks.set(tileKey, mark);
+        // Unlocalised finding: the classifier saw something but could not
+        // point at it. That only earns a box when it was confident - a weak
+        // guess would put a huge rectangle over a quarter of the frame.
+        if (b.reliable) {
+          out.push({
+            key: `t${bi}`,
+            x: b.x,
+            y: b.y,
+            w: b.w,
+            h: b.h,
+            label: b.label,
+            reliable: b.reliable,
+            fill: REGION_FILL.yellow,
+          });
+          tileMarks.set(tileKey, "diseased");
+        } else {
+          tileMarks.set(tileKey, "unclear");
+        }
       }
     });
 
