@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Video,
   VideoOff,
@@ -66,6 +66,34 @@ const tileState = (t: DiseaseTile): "diseased" | "unclear" | "healthy" => {
   if (t.healthy || isHealthyName(t.class_name)) return "healthy";
   return "diseased";
 };
+
+/** A box drawn on the live feed, in camera pixels. */
+interface LabelledBox {
+  key: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  label: string;
+  /** True when the classifier's score passed the reporting threshold. */
+  reliable: boolean;
+  /** Translucent fill tinting the lesion itself. */
+  fill: string;
+}
+
+/** Fill tint per lesion colour category. */
+const REGION_FILL: Record<string, string> = {
+  yellow: "rgba(250, 204, 21, 0.20)",
+  brown: "rgba(180, 83, 9, 0.28)",
+  black: "rgba(239, 68, 68, 0.22)",
+  mixed: "rgba(34, 197, 94, 0.20)",
+};
+
+/** Height of a caption line (px) - used to decide if it fits above a box. */
+const LABEL_H = 15;
+
+/** Rough pixel width of a caption: the tags are monospace. */
+const labelPixelWidth = (text: string) => text.length * 5.9 + 12;
 
 export const VideoPanel: React.FC<VideoPanelProps> = ({
   telemetry,
@@ -267,8 +295,6 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
   }, [autoScan, live]);
 
   const tiles = liveScan?.tiles ?? [];
-  const diseaseBoxes = liveScan?.disease_boxes ?? [];
-  const affectedAreas = liveScan?.affected_areas ?? [];
   const frameW = liveScan?.image_quality?.metrics?.width || cam?.width || 0;
   const frameH = liveScan?.image_quality?.metrics?.height || cam?.height || 0;
   const scale =
@@ -278,45 +304,128 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
   const offX = (view.w - frameW * scale) / 2;
   const offY = (view.h - frameH * scale) / 2;
 
-  const diseasedTiles = tiles.filter((t) => tileState(t) === "diseased");
-  const unclearTiles = tiles.filter((t) => tileState(t) === "unclear");
+  // Labelled boxes for the overlay.
+  //
+  // A classifier tile is 224x224 pixels, so drawing the tile rectangle as
+  // the "bounding box" puts a huge box over a quarter of the frame instead
+  // of around the lesion. So a tile that produced a pixel-level region is
+  // drawn as one tight box per region; only a tile with no region at all
+  // falls back to the tile rectangle.
+  const labelled = useMemo(() => {
+    const out: LabelledBox[] = [];
+    const boxes = liveScan?.disease_boxes ?? [];
+    const regions = liveScan?.affected_areas ?? [];
+    const claimed = new Set<number>();
+    // Which scan tile produced a finding, so the grid can highlight exactly
+    // the tiles the boxes belong to.
+    const tileMarks = new Map<string, "diseased" | "unclear">();
+
+    boxes.forEach((b, bi) => {
+      const inside = regions.filter((r, ri) => {
+        const cx = r.x + r.w / 2;
+        const cy = r.y + r.h / 2;
+        return (
+          cx >= b.x && cx < b.x + b.w && cy >= b.y && cy < b.y + b.h
+        );
+      });
+      const tileKey = `${b.x}:${b.y}`;
+      const mark = b.reliable ? "diseased" : "unclear";
+      inside.forEach((r, ri) => {
+        claimed.add(ri);
+        out.push({
+          key: `r${bi}-${ri}`,
+          x: r.x,
+          y: r.y,
+          w: r.w,
+          h: r.h,
+          label: r.label || b.label,
+          reliable: b.reliable && r.reliable !== false,
+          fill: REGION_FILL[r.color] || REGION_FILL.mixed,
+        });
+        if (tileMarks.get(tileKey) !== "diseased") tileMarks.set(tileKey, mark);
+      });
+      if (!inside.length) {
+        out.push({
+          key: `t${bi}`,
+          x: b.x,
+          y: b.y,
+          w: b.w,
+          h: b.h,
+          label: b.label,
+          reliable: b.reliable,
+          fill: b.reliable ? REGION_FILL.yellow : REGION_FILL.black,
+        });
+        tileMarks.set(tileKey, mark);
+      }
+    });
+
+    // A region that fell outside every reported tile still deserves a box.
+    regions.forEach((r, ri) => {
+      if (claimed.has(ri)) return;
+      out.push({
+        key: `x${ri}`,
+        x: r.x,
+        y: r.y,
+        w: r.w,
+        h: r.h,
+        label: r.label || "Affected region",
+        reliable: r.reliable !== false,
+        fill: REGION_FILL[r.color] || REGION_FILL.mixed,
+      });
+    });
+
+    return { boxes: out.slice(0, 16), tileMarks };
+  }, [liveScan]);
+
+  const labelledBoxes = labelled.boxes;
+  const tileMarks = labelled.tileMarks;
+
   const healthyTiles = tiles.filter((t) => tileState(t) === "healthy");
+
+  // The HUD counts what is actually drawn on the feed, so the numbers and
+  // the boxes can never disagree.
+  const confirmedBoxes = labelledBoxes.filter((b) => b.reliable).length;
+  const candidateBoxes = labelledBoxes.length - confirmedBoxes;
   const affectedPct =
-    frameW > 0 && frameH > 0
+    frameW > 0 && frameH > 0 && labelledBoxes.length > 0
       ? Math.min(
           100,
           Math.round(
-            (diseasedTiles.reduce((sum, t) => sum + t.w * t.h, 0) /
+            (labelledBoxes.reduce((sum, b) => sum + b.w * b.h, 0) /
               (frameW * frameH)) *
               100,
           ),
         )
       : 0;
 
-  const bestDiseased = [...diseasedTiles].sort((a, b) => b.confidence - a.confidence)[0];
+  const topBox = labelledBoxes.find((b) => b.reliable) || labelledBoxes[0];
   const scanOk = liveScan?.status === "OK";
   const scanHealthy =
     scanOk && (liveScan?.healthy || isHealthyName(liveScan?.disease));
-  
-  // Overall status: if ANY diseased tile exists, the crop is affected
-  const hasDiseasedTiles = diseasedTiles.length > 0;
+
+  // The status follows what is actually drawn on the feed, so the chip, the
+  // HUD and the boxes can never contradict each other.
+  const hasFindings = labelledBoxes.length > 0;
+  const hasConfirmed = confirmedBoxes > 0;
   const scanTone = !liveScan
     ? "warn"
-    : hasDiseasedTiles
-      ? "bad"
+    : hasFindings
+      ? hasConfirmed
+        ? "bad"
+        : "warn"
       : scanHealthy
         ? "ok"
         : "warn";
-  
+
   const scanChipText = scanning && !liveScan
     ? "SCANNING"
     : !liveScan
       ? "CROP SCAN"
-      : hasDiseasedTiles
+      : hasFindings
         ? `AFFECTED ${affectedPct}%`
         : scanHealthy
           ? "CROP HEALTHY"
-          : reasonShort(liveScan.error_code || liveScan.status);
+          : "NO AFFECTED AREA";
 
   return (
     <div ref={shellRef} className={`video-shell ${embedded ? "embedded" : ""}`}>
@@ -330,73 +439,54 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
         onError={() => setStreamKey((k) => k + 1)}
       />
 
-      {/* Live affected-area overlay: tile boxes mapped through object-fit */}
-      {autoScan && live && scale > 0 && (tiles.length > 0 || diseaseBoxes.length > 0 || affectedAreas.length > 0) && (
+      {/* Live affected-area overlay: tight labelled boxes mapped through object-fit */}
+      {autoScan && live && scale > 0 && (tiles.length > 0 || labelledBoxes.length > 0) && (
         <div className="tile-overlay" aria-hidden="true">
+          {/* Subtle tile grid: highlights only the tiles a box belongs to. */}
           {tiles.map((t, i) => {
-            const state = tileState(t);
+            const mark = tileMarks.get(`${t.x}:${t.y}`);
             return (
               <div
                 key={`${t.x}:${t.y}:${i}`}
-                className={`tile-box ${state}`}
+                className={`tile-box ${mark ?? "neutral"}`}
                 style={{
                   left: offX + t.x * scale,
                   top: offY + t.y * scale,
                   width: Math.max(1, t.w * scale),
                   height: Math.max(1, t.h * scale),
                 }}
-              >
-                {state !== "healthy" && t.confidence >= 0.5 && (
-                  <span className="tile-tag">
-                    {shortLabel(t.class_name)} {Math.round(t.confidence * 100)}%
-                  </span>
-                )}
-              </div>
+              />
             );
           })}
 
-          {/* Labelled bounding boxes around diseased tiles (class + score),
-              matching the reference detection images. */}
-          {diseaseBoxes.map((b, i) => (
-            <div
-              key={`db-${b.x}:${b.y}:${i}`}
-              className={`disease-box ${b.reliable ? "confirmed" : "candidate"}`}
-              style={{
-                left: offX + b.x * scale,
-                top: offY + b.y * scale,
-                width: Math.max(1, b.w * scale),
-                height: Math.max(1, b.h * scale),
-              }}
-            >
-              <span className="disease-tag">{b.label}</span>
-            </div>
-          ))}
-
-          {/* Pixel-level affected-area regions (color-segmented within diseased tiles) */}
-          {affectedAreas.map((r, i) => {
-            const colorMap: Record<string, string> = {
-              yellow: "#facc15",
-              brown: "#a16207",
-              black: "#ef4444",
-              mixed: "#22c55e",
-            };
-            const borderColor = r.reliable === false ? "#ef4444" : colorMap[r.color] || "#22c55e";
+          {/* Labelled bounding boxes, tight around each affected region
+              (reference style): yellow = confirmed, red = candidate. */}
+          {labelledBoxes.map((b) => {
+            const left = offX + b.x * scale;
+            const top = offY + b.y * scale;
+            const width = Math.max(2, b.w * scale);
+            const height = Math.max(2, b.h * scale);
+            // The caption sits above the box when there is room, otherwise
+            // just inside its top edge - never outside the frame.
+            const inside = top < LABEL_H;
+            // Keep the caption inside the feed: nudge it left when the box
+            // sits near the right edge.
+            const tagLeft = Math.min(0, view.w - 3 - labelPixelWidth(b.label) - left);
             return (
               <div
-                key={`aa-${i}`}
-                className="affected-box"
+                key={b.key}
+                className={`disease-box ${b.reliable ? "confirmed" : "candidate"}${inside ? " tag-inside" : ""}`}
                 style={{
-                  left: offX + r.x * scale,
-                  top: offY + r.y * scale,
-                  width: Math.max(1, r.w * scale),
-                  height: Math.max(1, r.h * scale),
-                  border: `2px solid ${borderColor}`,
-                  boxShadow: `0 0 8px ${borderColor}`,
-                  background: "rgba(0,0,0,0.35)",
+                  left,
+                  top,
+                  width,
+                  height,
+                  background: b.fill,
                 }}
-                title={r.label || `${r.color} · ${Math.round(r.confidence * 100)}%`}
               >
-                {r.label && <span className="disease-tag">{r.label}</span>}
+                <span className="disease-tag" style={{ left: tagLeft }}>
+                  {b.label}
+                </span>
               </div>
             );
           })}
@@ -538,16 +628,22 @@ export const VideoPanel: React.FC<VideoPanelProps> = ({
           </div>
           {tiles.length > 0 && (
             <>
-              <div className="scan-hud-stats">
-                <span className="bad">{affectedPct}% affected</span>
-                <span>{diseasedTiles.length} diseased</span>
-                <span className="warn">{unclearTiles.length} unclear</span>
-                <span className="ok">{healthyTiles.length} healthy</span>
-              </div>
-              {bestDiseased && (
+              {hasFindings ? (
+                <>
+                  <div className="scan-hud-stats">
+                    <span className="bad">{affectedPct}% affected</span>
+                    <span>{confirmedBoxes} diseased</span>
+                    <span className="warn">{candidateBoxes} unclear</span>
+                    <span className="ok">{healthyTiles.length} healthy</span>
+                  </div>
+                  {topBox && (
+                    <div className="scan-hud-best">Top: {topBox.label}</div>
+                  )}
+                </>
+              ) : (
                 <div className="scan-hud-best">
-                  Top: {shortLabel(bestDiseased.class_name)} ·{" "}
-                  {Math.round(bestDiseased.confidence * 100)}%
+                  No affected area found — {tiles.length} zone
+                  {tiles.length === 1 ? "" : "s"} scanned
                 </div>
               )}
               <div className="scan-legend">

@@ -40,6 +40,16 @@ _REGION_COLOURS = {
     "mixed": GREEN,
 }
 
+# Region filters. A lesion is a patch of dead tissue on a living leaf; a dark
+# background, a shadow or a wall is not, even though both look "brown or
+# black" to a colour threshold.
+_MIN_VEGETATION_FRACTION = 0.04   # a tile needs some living green to be a crop surface
+_MAX_REGION_AREA_FRACTION = 0.30  # a single lesion cannot cover a third of its tile
+_MAX_REGION_BOX_FRACTION = 0.60   # ... nor most of the tile's bounding box
+_MIN_GREEN_CONTEXT = 0.20         # necrosis must be ringed by living tissue
+_MIN_BBOX_GREEN_FRACTION = 0.05   # a lesion's box still holds some living tissue
+_MIN_SURFACE_FRACTION = 0.02      # a tile must hold some vegetation to be marked
+
 
 # --------------------------------------------------------------------- labels
 def pretty_label(name: str | None) -> str:
@@ -121,6 +131,54 @@ def build_tile_boxes(tiles: list[dict], confidence_threshold: float = 0.0,
 
 
 # --------------------------------------------------------------- segmentation
+def _vegetation_mask(tile_hsv: np.ndarray) -> np.ndarray:
+    """Living green tissue. Healthy leaf is strongly saturated green; a pale
+    wall stays weakly saturated even when it looks greenish on screen, so the
+    saturation floor is what separates a crop surface from a backdrop.
+    """
+    hue = tile_hsv[..., 0].astype(np.int16)
+    sat = tile_hsv[..., 1].astype(np.int16)
+    val = tile_hsv[..., 2].astype(np.int16)
+    return ((hue >= 35) & (hue <= 95) & (sat > 70) & (val > 45)).astype(np.uint8)
+
+
+def filter_disease_boxes(
+    frame: np.ndarray,
+    boxes: list[dict],
+    min_surface_fraction: float = _MIN_SURFACE_FRACTION,
+) -> list[dict]:
+    """Drop the boxes that do not sit on a crop surface.
+
+    The classifier happily reports "coffee leaf rust" on a white wall, a
+    ceiling or a monitor bezel. A finding on a surface that holds no
+    vegetation is a false positive on the background, so it is removed
+    before anything is drawn. This is what stops a giant box appearing over
+    the dark area around a leaf.
+    """
+    if frame is None or frame.size == 0 or not boxes:
+        return []
+
+    hsv = cv2_cvt_color(frame)
+    if hsv is None:
+        return list(boxes)
+
+    h, w = frame.shape[:2]
+    kept: list[dict] = []
+    for box in boxes:
+        x, y, bw, bh, *_ = _box_spec(box)
+        x0 = max(0, min(x, w - 1))
+        y0 = max(0, min(y, h - 1))
+        x1 = max(x0 + 1, min(x + bw, w))
+        y1 = max(y0 + 1, min(y + bh, h))
+        tile = hsv[y0:y1, x0:x1]
+        if tile.size == 0:
+            continue
+        green = _vegetation_mask(tile)
+        if float(green.sum()) / float(tile.shape[0] * tile.shape[1]) >= min_surface_fraction:
+            kept.append(box)
+    return kept
+
+
 def segment_affected_areas(
     frame: np.ndarray,
     boxes: list[tuple[int, int, int, int]] | list[dict],
@@ -243,6 +301,21 @@ def _segment_tile(tile_hsv: np.ndarray, min_region_px: int) -> list[tuple]:
     sat = tile_hsv[..., 1].astype(np.int16)
     val = tile_hsv[..., 2].astype(np.int16)
 
+    tile_area = float(tile_hsv.shape[0] * tile_hsv.shape[1])
+    if tile_area <= 0:
+        return []
+
+    # Living green tissue. Healthy leaf is strongly saturated green; a pale
+    # wall stays weakly saturated even when it looks greenish on screen, so
+    # the saturation floor is what separates a crop surface from a backdrop.
+    green = _vegetation_mask(tile_hsv)
+
+    # A tile with no vegetation in it is not a crop surface (wall, floor,
+    # sky, the dark area around a leaf). Marking lesions there would report
+    # the backdrop as disease.
+    if float(green.sum()) / tile_area < _MIN_VEGETATION_FRACTION:
+        return []
+
     # Diseased leaf tissue tends to be:
     #   yellow   : hue ~20-40, moderate-high saturation
     #   brown    : hue ~10-25, lower saturation, mid value
@@ -264,13 +337,31 @@ def _segment_tile(tile_hsv: np.ndarray, min_region_px: int) -> list[tuple]:
         combined, connectivity=8
     )
 
+    # Ring kernel used to measure how much living tissue surrounds a lesion.
+    ring_kernel = np.ones((7, 7), np.uint8)
+
     regions = []
     for i in range(1, num_labels):
         rx, ry, rw, rh, area = stats[i]
         if area < min_region_px:
             continue
-        # Confidence = fraction of the component's box that is non-green.
-        conf = min(1.0, area / float(rw * rh))
+
+        # A patch this large is the scene, not a lesion: a dark background
+        # would otherwise be reported as one enormous affected area.
+        if area / tile_area > _MAX_REGION_AREA_FRACTION:
+            continue
+        if (rw * rh) / tile_area > _MAX_REGION_BOX_FRACTION:
+            continue
+
+        comp_mask = (labels == i).astype(np.uint8)
+
+        # A lesion sits *on* living tissue, so its own bounding box still
+        # holds some green. A brown pot, soil or table next to the plant has
+        # a box that is brown from edge to edge - that is not a lesion.
+        bbox_green = float(green[ry:ry + rh, rx:rx + rw].sum()) / float(rw * rh)
+        if bbox_green < _MIN_BBOX_GREEN_FRACTION:
+            continue
+
         # Dominant color category.
         comp_hue = hue[labels == i]
         comp_val = val[labels == i]
@@ -282,6 +373,21 @@ def _segment_tile(tile_hsv: np.ndarray, min_region_px: int) -> list[tuple]:
             color = "brown"
         else:
             color = "yellow"
+
+        # How much living green tissue surrounds this patch? Necrosis is a
+        # hole *in* the leaf, so it must be ringed by green. A dark patch
+        # surrounded by more darkness is a shadow or a backdrop.
+        if color == "black":
+            dilated = cv2.dilate(comp_mask, ring_kernel, iterations=1)
+            ring = (dilated > 0) & (comp_mask == 0)
+            ring_area = int(ring.sum())
+            green_context = (float((green[ring] > 0).sum()) / ring_area
+                             if ring_area else 0.0)
+            if green_context < _MIN_GREEN_CONTEXT:
+                continue
+
+        # Confidence = fraction of the component's box that is non-green.
+        conf = min(1.0, area / float(rw * rh))
         regions.append((rx, ry, rw, rh, conf, color))
 
     regions.sort(key=lambda r: r[4], reverse=True)
@@ -343,12 +449,23 @@ def draw_labelled_overlay(
             cv2.rectangle(overlay, (x, y), (x + w, y + h), colour, thickness=-1)
         cv2.addWeighted(overlay, float(fill_opacity), out, 1.0 - float(fill_opacity), 0, out)
 
-    # 2. Tile-level boxes (thin) with their caption.
+    # 2. Tile-level boxes.
+    #
+    # A tile rectangle is 224x224 pixels - drawing it with a caption produces
+    # a huge box that covers a quarter of the frame, not the lesion. So a
+    # tile that yielded a pixel-level region is only outlined as faint
+    # context; the tight region box below carries the caption. A tile with no
+    # region at all keeps the full labelled box: we know the disease is
+    # there, we simply could not localise it.
     for b in boxes:
         x, y, w, h = _rect(b)
         if w <= 0 or h <= 0:
             continue
         colour = _label_colour(bool(b.get("reliable")))
+        if regions and _tile_has_region(b, regions):
+            cv2.rectangle(out, (x, y), (x + w, y + h),
+                          _context_colour(colour), thickness=1)
+            continue
         cv2.rectangle(out, (x, y), (x + w, y + h), colour, thickness=thickness)
         _draw_tag(cv2, out, b.get("label") or default_label,
                   x, y, colour, scale, thickness)
@@ -405,6 +522,26 @@ def draw_affected_overlay(
 def _rect(item: dict) -> tuple[int, int, int, int]:
     return (int(item.get("x", 0)), int(item.get("y", 0)),
             int(item.get("w", 0)), int(item.get("h", 0)))
+
+
+def _tile_has_region(box: dict, regions: list[dict]) -> bool:
+    """True when a pixel-level region falls inside this tile rectangle."""
+    x, y, w, h = _rect(box)
+    if w <= 0 or h <= 0:
+        return False
+    for r in regions or []:
+        rx, ry, rw, rh = _rect(r)
+        cx = rx + rw / 2.0
+        cy = ry + rh / 2.0
+        if x <= cx < x + w and y <= cy < y + h:
+            return True
+    return False
+
+
+def _context_colour(colour: tuple) -> tuple:
+    """A dimmed version of a box colour, used for the faint tile outline."""
+    b, g, r = colour
+    return (int(b * 0.35), int(g * 0.35), int(r * 0.35))
 
 
 def _font_scale(width: int, height: int) -> float:

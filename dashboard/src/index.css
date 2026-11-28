@@ -456,12 +456,13 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
   border-radius: 3px;
   transition: left 0.25s linear, top 0.25s linear, width 0.25s linear, height 0.25s linear;
 }
-.tile-box.healthy { border-color: rgba(16, 185, 129, 0.28); background: rgba(16, 185, 129, 0.06); }
+.tile-box.healthy { border-color: rgba(16, 185, 129, 0.22); background: rgba(16, 185, 129, 0.04); }
+.tile-box.neutral { border-color: rgba(255, 255, 255, 0.07); background: transparent; }
 .tile-box.diseased {
-  border-color: rgba(239, 68, 68, 0.9); background: rgba(239, 68, 68, 0.22);
-  box-shadow: inset 0 0 18px rgba(239, 68, 68, 0.25);
+  border-color: rgba(239, 68, 68, 0.55); border-style: dashed;
+  background: rgba(239, 68, 68, 0.07);
 }
-.tile-box.unclear { border-color: rgba(245, 158, 11, 0.45); border-style: dashed; background: rgba(245, 158, 11, 0.04); }
+.tile-box.unclear { border-color: rgba(245, 158, 11, 0.35); border-style: dashed; background: rgba(245, 158, 11, 0.03); }
 .tile-tag {
   position: absolute; left: 2px; top: 2px; max-width: calc(100% - 4px);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -504,9 +505,7 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
   position: absolute;
   left: 0;
   top: -1.05em;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* The caption must stay readable in full - never ellipsis it. */
   white-space: nowrap;
   background: #facc15;
   color: #111827;
@@ -518,6 +517,9 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
   line-height: 1.25;
   letter-spacing: 0.01em;
 }
+/* No room above the box (it sits at the top of the frame): draw the
+   caption just inside the box instead of letting it get clipped. */
+.disease-box.tag-inside .disease-tag { top: 0; }
 .disease-box.candidate .disease-tag,
 .affected-box .disease-tag {
   background: #ef4444;

@@ -7,10 +7,26 @@ the aircraft without sustained evidence (and never while disarmed).
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 from drone.core.config import SafetyConfig
 from drone.mavlink.telemetry import TelemetrySnapshot, TelemetryStore
 from drone.safety.failsafe_supervisor import FailsafeSupervisor
 from drone.safety.flight_safety import preflight_check
+
+
+@pytest.fixture(autouse=True)
+def _restore_get_services():
+    """`make_app` swaps runtime.get_services - put the real one back.
+
+    Without this the swap leaks into every later test module and the
+    integration tests end up with a half-built services object.
+    """
+    import drone.runtime as runtime
+
+    original = runtime.get_services
+    yield
+    runtime.get_services = original
 
 
 def make_app(snap: TelemetrySnapshot, *, boundaries=None, services=None,

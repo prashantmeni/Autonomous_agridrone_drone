@@ -510,6 +510,7 @@ def create_app(drone_app) -> FastAPI:
         from ..perception.disease_marking import (
             build_tile_boxes,
             draw_labelled_overlay,
+            filter_disease_boxes,
             segment_affected_areas,
         )
 
@@ -571,27 +572,44 @@ def create_app(drone_app) -> FastAPI:
         # turns that into the reference-style labelled bounding boxes: a
         # yellow box for a confirmed finding, a red one for a weak candidate,
         # each captioned with the class and the score it was given.
-        tiles = result.get("tiles") or []
-        threshold = float(cfg.confidence_threshold or 0.0)
-        disease_boxes = build_tile_boxes(tiles, confidence_threshold=threshold)
-        result["disease_boxes"] = disease_boxes
+        #
+        # The marking is cosmetic, so a failure here must never take the
+        # whole analysis down with it - it degrades to "no boxes".
+        try:
+            tiles = result.get("tiles") or []
+            threshold = float(cfg.confidence_threshold or 0.0)
+            disease_boxes = build_tile_boxes(tiles, confidence_threshold=threshold)
+            # Only mark tiles that actually sit on a crop surface. The
+            # classifier reports "leaf rust" on a white wall as readily as on
+            # a real leaf; without this the dashboard would draw a huge box
+            # over the background instead of over a lesion.
+            disease_boxes = filter_disease_boxes(analysed_frame, disease_boxes)
+            result["disease_boxes"] = disease_boxes
 
-        regions: list = []
-        if disease_boxes:
-            # Colour-segment inside every marked tile to find the actual
-            # lesions; each region inherits its tile's class and score.
-            regions = segment_affected_areas(analysed_frame, disease_boxes)
-        result["affected_areas"] = regions
-        result["affected_overlay_available"] = bool(disease_boxes)
+            regions: list = []
+            if disease_boxes:
+                # Colour-segment inside every marked tile to find the actual
+                # lesions; each region inherits its tile's class and score.
+                regions = segment_affected_areas(analysed_frame, disease_boxes)
+            result["affected_areas"] = regions
+            result["affected_overlay_available"] = bool(disease_boxes)
 
-        # Annotated frame: labelled boxes burned in, exactly like the stored
-        # capture the operator downloads.
-        annotated = draw_labelled_overlay(
-            analysed_frame,
-            regions=regions,
-            boxes=disease_boxes,
-            default_label=None,
-        )
+            # Annotated frame: labelled boxes burned in, exactly like the
+            # stored capture the operator downloads.
+            annotated = draw_labelled_overlay(
+                analysed_frame,
+                regions=regions,
+                boxes=disease_boxes,
+                default_label=None,
+            )
+        except Exception as e:  # noqa: BLE001
+            log.warning("affected-area marking failed: %s", e)
+            disease_boxes = []
+            regions = []
+            annotated = analysed_frame
+            result["disease_boxes"] = []
+            result["affected_areas"] = []
+            result["affected_overlay_available"] = False
 
         # Cache the marked-up frame for /api/disease/overlay.
         try:

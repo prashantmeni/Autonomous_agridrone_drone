@@ -26,6 +26,20 @@ from drone.perception.ultrasonic import (  # noqa: E402
 )
 
 
+@pytest.fixture(autouse=True)
+def _restore_get_services():
+    """`avoid_app` swaps runtime.get_services - put the real one back.
+
+    Without this the swap leaks into every later test module and the
+    integration tests end up with a half-built services object.
+    """
+    import drone.runtime as runtime
+
+    original = runtime.get_services
+    yield
+    runtime.get_services = original
+
+
 # ------------------------------------------------------------------ sensor
 def test_simulated_sensor_reads_a_known_distance():
     backend = SimulatedUltrasonic(distance_m=1.5)
