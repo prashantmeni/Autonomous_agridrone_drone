@@ -1,184 +1,222 @@
-# Autonomous Smart Farming Drone
+# Autonomous Agricultural Drone with Wireless Charging for Smart Farming
 
-Autonomous Smart Farming Drone is a Python-based drone control project built around a Raspberry Pi companion computer and a Pixhawk 2.4.8 flight controller running ArduPilot firmware. The project is organized as a major-project research stack: the Pi handles orchestration, planning, telemetry, mission logic, and the dashboard; ArduPilot remains responsible for the actual flight stabilization, failsafes, and actuator control.
+![CI](https://github.com/prashantmeni/Autonomous_agridrone_drone/actions/workflows/ci.yml/badge.svg)
+![License](https://img.shields.io/badge/license-MIT-green.svg)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)
+![Platform](https://img.shields.io/badge/platform-Raspberry%20Pi%20%7C%20ArduPilot-informational.svg)
 
-This repository is not a turnkey commercial flight product. It is a structured codebase intended for local development, hardware bring-up, SITL testing, and controlled agricultural field workflows.
+An autonomous precision-agriculture drone built around a **Raspberry Pi companion
+computer** and a **Pixhawk 2.4.8 flight controller running ArduPilot**. The Pi
+handles mission planning, telemetry, health monitoring, camera services, on-device
+crop-disease detection and a web dashboard; ArduPilot keeps authority over
+stabilisation, failsafes and actuator control.
+
+> **Academic major project (BEC786)** — Department of Electronics and Communication
+> Engineering, CMR Institute of Technology, Bengaluru, affiliated to Visvesvaraya
+> Technological University (VTU), Belagavi. Academic year 2026–27.
+>
+> **Team:** Nikhil L (1CR23EC136) · Prashant Meni (1CR24EC414) ·
+> B KeshavaKumar (1CR24EC401) · Saish Jagdish Upase (1CR24EC416)
+> **Guide:** Dr. Parthasarathy P, Associate Professor, Dept. of ECE, CMRIT
+
+This repository is a research and engineering codebase for local development,
+hardware bring-up, SITL testing and controlled field workflows. It is **not** a
+turnkey commercial flight product, and no real flight should be claimed without
+hardware and safety verification.
 
 ## Table of contents
 
-- [Project overview](#project-overview)
-- [Architecture](#architecture)
-- [Hardware assumptions](#hardware-assumptions)
+- [Overview](#overview)
+- [Key features](#key-features)
+- [System architecture](#system-architecture)
+- [Hardware](#hardware)
+- [Software stack](#software-stack)
 - [Repository layout](#repository-layout)
-- [Configuration model](#configuration-model)
+- [Configuration](#configuration)
 - [Installation](#installation)
-- [Raspberry Pi setup](#raspberry-pi-setup)
-- [Pixhawk/PX4 setup](#pixhawkpx4-setup)
-- [MAVLink configuration](#mavlink-configuration)
 - [Running locally](#running-locally)
-- [Running on a Pi](#running-on-a-pi)
 - [Running with SITL](#running-with-sitl)
-- [Dashboard](#dashboard)
-- [Mission and survey features](#mission-and-survey-features)
-- [Health, telemetry, and API](#health-telemetry-and-api)
-- [Safety and degraded mode](#safety-and-degraded-mode)
-- [Troubleshooting](#troubleshooting)
-- [Documentation index](#documentation-index)
-- [Tests and validation](#tests-and-validation)
+- [Raspberry Pi deployment](#raspberry-pi-deployment)
+- [Crop-disease detection](#crop-disease-detection)
+- [Wireless / contact charging](#wireless--contact-charging)
+- [Dashboard and API](#dashboard-and-api)
+- [Mission and survey operation](#mission-and-survey-operation)
+- [Safety model](#safety-model)
+- [Results and evaluation](#results-and-evaluation)
+- [Limitations](#limitations)
+- [Future scope](#future-scope)
+- [Testing and validation](#testing-and-validation)
+- [Documentation](#documentation)
+- [References](#references)
+- [License](#license)
 
-## Project overview
+## Overview
 
-The project is centered on a Raspberry Pi running a Python application that manages:
+Agriculture needs timely observation of crop conditions, efficient field
+management and early identification of plant-health problems. Manual inspection
+is labour-intensive and does not scale to large fields. This project integrates an
+unmanned aerial vehicle (UAV), open-source ArduPilot, a Raspberry Pi companion
+computer and machine-learning-based image analysis into a single modular platform
+for precision agriculture.
 
-- MAVLink communication with an ArduPilot flight controller
-- mission and survey planning
-- telemetry logging and monitoring
-- API and dashboard exposure
-- health checks and safety gating
+The system follows a **distributed, authority-bounded architecture**:
 
-ArduPilot remains the authority for flight safety. The Pi can request actions, validate conditions, and manage mission logic, but it does not replace ArduPilot flight control.
+- **Pixhawk 2.4.8 / ArduPilot** performs low-level flight stabilisation, state
+  estimation, navigation support, motor control and failsafe behaviour.
+- The **Raspberry Pi** runs a Python application that communicates with the flight
+  controller over **MAVLink 2**, and provides telemetry, mission management,
+  geofence checks, camera services, obstacle-sensor monitoring, crop-image
+  analysis, charging supervision and event logging.
+- A **FastAPI** backend exposes REST endpoints and WebSocket telemetry, and a
+  **React** dashboard provides the operator interface.
 
-The codebase is structured around these Python modules under `src/drone/`:
+The onboard inference path is built on **ONNX Runtime**, which executes ONNX graphs
+directly and avoids a TensorFlow or PyTorch dependency in the flight payload.
 
-- `api/` — FastAPI service and websocket endpoints
-- `autonomy/` — mission, flight manager, geofence, return-to-home logic
-- `core/` — configuration, lifecycle, state machine, events
-- `mavlink/` — MAVLink connection, commands, telemetry, and health checks
-- `mapping/` — boundary mapping, coverage planning, KML conversion, surveying
-- `navigation/` — landing, GPS, heading, position utilities
-- `perception/` — camera, landing markers, obstacle detection, disease detection
-- `safety/` — battery, CPU, GPS, link, watchdog, emergency handling
-- `telemetry/` — recorder, metrics, publisher, logger
+## Key features
 
-## Architecture
+- **Autonomous waypoint navigation** with boundary-derived survey planning:
+  import a field boundary (GeoJSON or KML), generate a boustrophedon coverage path,
+  validate against altitude/speed/geofence limits and upload it as a MAVLink mission.
+- **Two ONNX crop-disease classifiers**: a 387-class DINOv2 ViT-B/14 production
+  model covering 59 crops, and a 38-class int8 ResNet-50 PlantVillage model used
+  for field verification.
+- **Image-quality gating, tiled sliding-window inference, affected-area marking**,
+  vegetation-mask false-positive rejection, annotated overlays and a disease gallery.
+- **ArUco precision landing** (DICT_4X4_50) with closed-loop vision servoing and a
+  GPS-landing fallback.
+- **Health, preflight and failsafe supervision**: battery, GNSS, link, CPU and
+  temperature monitors; geofence; return-to-home; flight-controller error decoding.
+- **Wireless / contact-based charging supervision** derived from live flight state
+  and a battery-voltage trend (physical charging station is a design, see below).
+- **Web dashboard** with seven pages, 50 REST routes and four WebSocket channels,
+  served from the same FastAPI process as the API.
+
+## System architecture
 
 ```mermaid
 flowchart TD
-    UI[Dashboard / Web UI] --> API[FastAPI API on Pi]
+    UI[Dashboard / Web UI] --> API[FastAPI API + WebSocket on Pi]
     API --> APP[Python DroneApp]
-    APP --> CORE[Core / FSM / DB]
-    APP --> MISSION[Autonomy and Mission Logic]
-    MISSION --> MAPPING[Mapping / Survey / Boundary Planning]
-    MISSION --> NAV[Navigation / Landing]
-    MISSION --> PERCEPTION[Perception / Detection]
-    MISSION --> SAFETY[Safety Monitors]
+    APP --> CORE[Core: config / FSM / event bus / SQLite]
+    APP --> AUTONOMY[Autonomy: mission, flight manager, geofence, RTL]
+    AUTONOMY --> MAPPING[Mapping: boundary, coverage, KML, waypoints]
+    AUTONOMY --> NAV[Navigation: GPS, heading, coordinate transform, landing]
+    AUTONOMY --> PERCEPTION[Perception: camera, crop AI, disease marking, charging]
+    AUTONOMY --> SAFETY[Safety: preflight, failsafe, monitors, watchdog]
     SAFETY --> MAV[MAVLink connection]
-    MAV --> FC[Pixhawk 2.4.8 / ArduPilot flight controller]
-    FC --> MOTORS[ESCs / motors]
-    FC --> SENSORS[GPS / IMU / sensors]
+    PERCEPTION --> CAM[Camera / CSI or USB]
+    MAV --> FC[Pixhawk 2.4.8 / ArduPilot]
+    FC --> MOTORS[4x 30 A ESCs / A2212 motors]
+    FC --> SENSORS[GNSS / IMU / sensors]
 ```
 
-### Design principle
+### Design principles
 
-- ArduPilot handles stabilization, attitude control, and failsafe behavior.
-- The Pi handles autonomy, planning, telemetry, health checks, and user-facing APIs.
-- The dashboard provides monitoring and mission orchestration, but it does not replace flight-critical safety logic.
+1. **Authority hierarchy** — ArduPilot owns stabilisation and flight safety. The
+   companion computer may request actions and evaluate preconditions, but it never
+   implements a stabilising control loop.
+2. **Honest degraded-state reporting** — a missing sensor, camera or model is
+   reported as `DEGRADED`, `SKIPPED`, `CAMERA_UNAVAILABLE` or `MODEL_NOT_AVAILABLE`,
+   never as a flattering "ready".
 
-## Hardware assumptions
+## Hardware
 
-This repository expects the following physical arrangement:
+| Subsystem | Component |
+|---|---|
+| Frame | DJI F450 quadcopter |
+| Propulsion | 4 × A2212 1000KV brushless DC motors, 4 × 30 A ESCs |
+| Flight controller | Pixhawk 2.4.8 running ArduPilot firmware |
+| GNSS | M10 / NEO-M8N GNSS module |
+| Companion computer | Raspberry Pi 4 Model B Rev 1.5 (4 cores, 905 MB RAM), Debian 13, Python 3.13 |
+| Camera | OV5647 5 MP CSI module (verified live at 640 × 480), on a two-axis pan-tilt gimbal with MG90S servos |
+| Battery | 3S LiPo pack |
+| Charger | External IMAX B6 3S LiPo balance charger |
+| Charging dock | Copper contact pads / pogo pins, touchdown switch, relay and protection (design) |
+| Link | Pixhawk TELEM → Pi GPIO UART (`/dev/serial0`) or USB (`/dev/ttyACM0`); UDP for SITL |
 
-- Raspberry Pi 4 or 5 as the companion computer
-- ArduPilot-compatible flight controller (Pixhawk 2.4.8 hardware)
-- GPS and telemetry connection to the flight controller
-- USB camera or compatible camera on the Pi
-- Optional obstacle sensors or computer vision inputs depending on configuration
+The shuttle between the Pi and the flight controller supports both **ArduPilot**
+(autopilot id 3) and **PX4** (id 12). The deployed firmware is ArduPilot; the
+companion application reads the autopilot identity from the heartbeat and selects
+its mode encoding accordingly.
 
-The project is configured in YAML for hardware and environment settings. See:
+## Software stack
 
-- `config/default.yaml`
-- `config/development.yaml`
-- `config/production.yaml`
-- `config/simulation.yaml`
+| Tool / library | Role |
+|---|---|
+| Python | Main language (3.13 on the Pi, 3.11+ supported) |
+| pymavlink | MAVLink 2 communication with the flight controller |
+| OpenCV | Image processing, vegetation segmentation, ArUco detection, overlays |
+| ONNX Runtime | Onboard inference backend (CPU execution provider) |
+| picamera2 | Raspberry Pi CSI capture via libcamera (system package) |
+| NumPy | Numerical operations and frame buffers |
+| FastAPI + Uvicorn | Backend API and application server |
+| Pydantic | Configuration and request-schema validation |
+| psutil | Raspberry Pi CPU, temperature and disk metrics |
+| SQLite | Mission, boundary, detection and event store |
+| React 18 + Vite 5 + TypeScript 5 | Web dashboard |
+| Leaflet / three.js | Geospatial map / 3-D vehicle view |
+| pytest + pytest-asyncio, Ruff | Test suite and linting |
+| nginx, avahi, systemd | Raspberry Pi deployment topology |
+
+TensorFlow / TensorFlow Lite belong only to the offline model-development
+pipeline; they are deliberately **not** runtime dependencies of the onboard system.
 
 ## Repository layout
 
 ```text
 .
-├── .env.example
-├── .github/
-├── CHANGELOG.md
-├── CONTRIBUTING.md
-├── SECURITY.md
-├── Dockerfile
-├── Makefile
-├── README.md
-├── config/
-│   ├── default.yaml
-│   ├── development.yaml
-│   ├── production.yaml
-│   └── simulation.yaml
-├── dashboard/
-│   ├── README.md
-│   ├── package.json
-│   ├── src/
-│   └── vite.config.ts
-├── data/
-│   ├── boundaries/
-│   ├── detections/
-│   ├── logs/
-│   └── missions/
-├── docs/
-│   ├── architecture.md
-│   ├── hardware.md
-│   ├── installation.md
-│   ├── raspberry-pi-setup.md
-│   ├── pixhawk-setup.md
-│   ├── mavlink.md
-│   ├── flight-modes.md
-│   ├── mission-planning.md
-│   ├── farm-surveying.md
-│   ├── boundary-mapping.md
-│   ├── precision-landing.md
-│   ├── obstacle-avoidance.md
-│   ├── plant-disease-detection.md
-│   ├── telemetry.md
-│   ├── safety.md
-│   ├── troubleshooting.md
-├── firmware/
-│   └── README.md
-├── scripts/
-│   ├── check_hardware.py
-│   ├── check_mavlink.py
-│   ├── health_check.sh
-│   ├── install_pi.sh
-│   ├── setup_environment.sh
-│   ├── start_drone.sh
-│   └── stop_drone.sh
-├── simulation/
-│   ├── README.md
-│   ├── scenarios/
-│   └── sitl/
-├── src/
-│   └── drone/
-├── systemd/
-│   ├── api.service
-│   ├── drone.service
-│   └── watchdog.service
-├── tests/
-│   ├── hardware/
-│   ├── integration/
-│   ├── simulation/
-│   └── unit/
-├── docker-compose.yml
-├── pyproject.toml
-├── LICENSE
-└── ...
+├── .github/workflows/ci.yml     # lint + test CI
+├── ai_disease_detection/        # Standalone crop-disease inference module
+│   ├── ai_disease/              # config, preprocessing, engines, camera, pipeline
+│   ├── models/                  # labels.txt + model weights (weights not committed)
+│   ├── scripts/                 # image/live inference, fast-model builder
+│   └── tests/                   # AI module tests
+├── config/                      # default / development / production / simulation
+├── dashboard/                   # React + Vite operator dashboard
+│   └── src/{pages,components,map,services,hooks}
+├── data/                        # sample boundaries, missions, runtime logs/db
+├── deploy/nginx/                # port-80 reverse proxy config
+├── docs/                        # architecture, setup, safety and hardware guides
+├── firmware/                    # firmware notes (ArduPilot)
+├── scripts/                     # install, health, MAVLink and hardware checks
+├── simulation/                  # SITL scenarios and startup helpers
+├── src/drone/                   # companion-computer application
+│   ├── api/                     # FastAPI server, routes, schemas, websocket
+│   ├── autonomy/                # mission, flight manager, geofence, RTL, landing
+│   ├── cli/                     # command-line entry points
+│   ├── core/                    # config, lifecycle, state machine, events, behaviour
+│   ├── db/                      # SQLite store
+│   ├── mapping/                 # boundary, coverage, waypoints, KML, geospatial
+│   ├── mavlink/                 # connection, commands, telemetry, health, errors
+│   ├── navigation/              # GPS, heading, coordinate transforms, landing
+│   ├── perception/              # camera, crop AI, disease marking, charging, obstacles
+│   ├── safety/                  # preflight, failsafe, monitors, watchdog, emergency
+│   └── telemetry/               # recorder, metrics, publisher, structured logging
+├── systemd/                     # agridrone / api / drone / watchdog units
+├── tests/                       # unit, integration, simulation and hardware tests
+├── pyproject.toml               # package, dependencies, Ruff and pytest config
+├── Dockerfile / docker-compose.yml
+└── Makefile
 ```
 
-## Configuration model
+> The offline training pipeline (EfficientNet reference architecture) was prepared
+> during development but is **not** part of this runtime repository and no weights
+> from it are deployed.
 
-The application loads a base config from `config/default.yaml` and overlays environment-specific config files. Environment variables override YAML values where applicable.
+## Configuration
 
-### Default configuration highlights
+The application loads `config/default.yaml` and overlays an environment-specific
+file (`development.yaml`, `production.yaml`, `simulation.yaml`). Environment
+variables override YAML where applicable; see `.env.example` for the expected set.
+
+Key defaults in `config/default.yaml`:
 
 ```yaml
-# config/default.yaml
 mavlink:
   connection: ${MAVLINK_CONNECTION:/dev/ttyACM0}
   baud: 115200
   heartbeat_timeout_s: 5.0
-  reconnect_delay_s: 2.0
 
 telemetry:
   rate_hz: 5
@@ -196,34 +234,28 @@ safety:
   min_satellites: 8
   max_hdop: 1.5
 
+disease_detection:
+  enabled: false
+  model_path: "ai_disease_detection/models/india_v1.onnx"
+  confidence_threshold: 0.6
+
 api:
   host: 0.0.0.0
   port: 8000
 ```
 
-### Environment variables
+Supported MAVLink connection spellings (pymavlink syntax — note `udp:`, not `udp://`):
 
-The repo includes `.env.example` with the expected variables:
+| Target | Value |
+|---|---|
+| Auto-detect any flight controller | `auto` |
+| PC, flight controller on USB | `COM5` (your real port) |
+| Raspberry Pi direct | `/dev/ttyACM0` or `/dev/serial0` |
+| ArduPilot / PX4 SITL | `udp:127.0.0.1:14540` |
 
-```dotenv
-# .env.example
-MAVLINK_CONNECTION=/dev/ttyACM0
-MAVLINK_BAUD=115200
-DRONE_CONFIG=config/production.yaml
-API_HOST=0.0.0.0
-API_PORT=8000
-API_SECRET_KEY=change-me-generate-strong-secret
-CORS_ORIGINS=http://localhost:5173
-DB_PATH=data/drone.db
-TELEMETRY_LOG_DIR=data/logs
-ENVIRONMENT=production
-```
-
-Create a local `.env` from this file and keep it out of version control.
+Create a local `.env` from `.env.example` and keep it out of version control.
 
 ## Installation
-
-The project is installed as a Python package from the root directory.
 
 ```bash
 python3 -m venv .venv
@@ -232,139 +264,74 @@ pip install -U pip
 pip install -e ".[dev]"
 ```
 
-This installs the package defined in `pyproject.toml`, which includes the `drone` entrypoint and the development dependencies (`pytest`, `pytest-asyncio`, `ruff`, `mypy`, `httpx`).
+This installs the `drone` package defined in `pyproject.toml` together with the
+development dependencies (`pytest`, `pytest-asyncio`, `ruff`, `mypy`, `httpx`).
 
-## Raspberry Pi setup
+## Running locally
 
-The Pi is the deployment target for the whole stack: the backend **and** the
-built dashboard are served by the same process, so one address gives you the
-full ground-control UI and the API behind it.
+```bash
+python -m drone.main --config config/development.yaml
+```
 
-### Default URL
+The development config auto-detects the flight controller, so a Pixhawk plugged
+into a PC over USB (a `COM5`-style port) connects without editing anything.
+
+## Running with SITL
+
+```bash
+./simulation/sitl/start_sitl.sh
+```
+
+This starts the Python application against `config/simulation.yaml`, which targets
+`udp:127.0.0.1:14540` with the camera and AI disabled. It is intended for local
+simulation and software validation, not as proof of real-world flight.
+
+## Raspberry Pi deployment
+
+On the Pi, the backend, the API, the WebSocket service **and** the built dashboard
+are served from one process, behind nginx on port 80.
 
 | | URL |
 |---|---|
-| **Dashboard + API (default)** | **`http://agridrone.local/`** |
-| Same, without the `.local` suffix | `http://agridrone/` |
-| By IP | `http://10.201.209.229/` |
-| Backend directly (no proxy) | `http://10.201.209.229:8000/` |
-| Model info | `http://agridrone.local/api/disease/model` |
+| Dashboard + API (default) | `http://agridrone.local/` |
+| By IP | `http://<pi-ip>/` |
+| Backend directly | `http://<pi-ip>:8000/` |
 
-`agridrone.local` is the Pi's mDNS name, so it **never changes** when the DHCP
-lease moves — the same URL works from any phone, tablet or laptop on the LAN,
-with nothing to install on the client. The bare `agridrone` name resolves the
-same way on Windows and macOS; on Linux, add `10.201.209.229 agridrone` to
-`/etc/hosts` if your resolver does not follow `.local` lookups.
-
-nginx proxies port 80 to the backend on 8000, so the URL never needs a port
-suffix. The backend still listens on 8000 directly if you prefer it.
-
-### Starts on boot
-
-Everything comes up by itself after a power cut or reboot — verified by
-actually rebooting the Pi:
-
-| Unit | What it does | Enabled |
-|---|---|---|
-| `agridrone.service` | backend, API, WebSocket, camera, crop monitor | yes |
-| `nginx.service` | port-80 proxy in front of the backend | yes |
-| `avahi-daemon.service` | publishes the `agridrone.local` name | yes |
-
-Measured cold-boot behaviour on the Pi 4: SSH back in ~20 s, the dashboard
-answering on port 80 about 5 s later, the disease model loaded and ready, and
-zero errors in the log.
-
-```bash
-sudo systemctl enable agridrone.service nginx avahi-daemon
-sudo systemctl status agridrone.service nginx avahi-daemon
-```
-
-### Installing
-
-The backend serves `dashboard/dist` as static files, so there is no second
-process to supervise and no Node.js runtime on the Pi. Rebuild the dashboard
-on a machine with Node, then copy `dashboard/dist` across:
-
-```bash
-cd dashboard && npm ci && npm run build
-scp -r dashboard/dist/* <pi-user>@<pi-ip>:~/agridrone/dashboard/dist/
-```
-
-The repository includes a helper installer script for the Pi environment:
+`agridrone.local` is published by avahi and survives DHCP changes. nginx proxies
+port 80 to the backend on 8000. Three systemd units come up on boot:
+`agridrone.service` (backend, API, WebSocket, camera, crop monitor),
+`nginx.service` and `avahi-daemon.service`.
 
 ```bash
 ./scripts/install_pi.sh
+cp .env.example .env        # then edit to match your hardware
+python -m drone.main --config config/production.yaml
 ```
 
-That script does the following:
+The application unit runs as the deployment user, not `root`, because the API
+accepts commands that reach the flight controller. It restarts five seconds after
+any exit so the API, camera stream and crop monitor recover after a crash or reboot.
 
-- checks Python version
-- installs the project in editable mode
-- copies `.env.example` to `.env` if absent
-- builds the ARM64-friendly model build (see
-  [`ai_disease_detection/README.md`](ai_disease_detection/README.md#raspberry-pi-performance))
-- runs a MAVLink connection check script
-- installs nginx + the port-80 proxy and enables every boot unit
-  (`scripts/install_pi_nginx.sh`)
-- prints the next steps
+### Camera backends
 
-The proxy alone can be (re)installed with:
+`camera.type` selects capture:
+
+| `type` | Path | Use for |
+|---|---|---|
+| `auto` (default) | OpenCV V4L2 with a raw-Bayer (`GB10`) probe | USB webcams and V4L2 sensors |
+| `picamera2`, `csi`, `pi` | libcamera via picamera2 | Raspberry Pi CSI modules (OV5647, IMX219) |
+
+Use `picamera2` for a CSI module: a CSI sensor exposes `/dev/video0` as a raw
+Bayer/ISP node, and reading it with OpenCV can stall or abort the process. The
+production config therefore sets `camera.type: picamera2`. If picamera2 is absent
+the service reports `CAMERA_UNAVAILABLE` and keeps running.
 
 ```bash
-sudo ./scripts/install_pi_nginx.sh
+rpicam-hello --list-cameras          # must list the module
+curl -s localhost:8000/api/camera/status
 ```
 
-Example values for the Pi:
-
-```bash
-cp .env.example .env
-nano .env
-```
-
-Set the relevant values for your hardware, especially:
-
-```bash
-MAVLINK_CONNECTION=/dev/ttyACM0
-MAVLINK_BAUD=115200
-DRONE_CONFIG=config/production.yaml
-```
-
-The project also ships with systemd service definitions under `systemd/`:
-
-```bash
-sudo cp systemd/*.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now drone.service
-```
-
-`drone.service` and `api.service` assume a system-wide install under
-`/opt/agridrone`. For a checkout with its own virtualenv, use
-`systemd/agridrone.service` instead (edit the paths and the `User=`/`Group=`
-lines to match the account):
-
-```bash
-sudo cp systemd/agridrone.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now agridrone.service
-```
-
-It runs the venv interpreter, logs to `logs/drone_prod.log`, and restarts the
-companion computer 5 s after any exit, so the API, camera stream and crop
-monitor come back by themselves after a crash or reboot.
-
-The unit runs as the deployment user rather than `root`: the API accepts
-commands that reach the flight controller, so it should not own the box. The
-account must be able to write the data and log trees:
-
-```bash
-sudo chown -R agridrone123:agridrone123 ~/agridrone/data ~/agridrone/logs
-```
-
-### Port 80 proxy
-
-`deploy/nginx/agridrone.conf` publishes the stack on port 80 and adds the
-WebSocket upgrade and MJPEG-stream settings the dashboard needs. It also
-removes Debian's default site, which claims port 80 as well:
+### Port-80 proxy
 
 ```bash
 sudo cp deploy/nginx/agridrone.conf /etc/nginx/conf.d/agridrone.conf
@@ -372,367 +339,256 @@ sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-The dashboard builds its API and WebSocket URLs from `window.location.host`, so
-it needs no rebuild to work behind the proxy.
+## Crop-disease detection
 
-### Camera backends
+The `ai_disease_detection/` module is a **standalone inference module with no
+flight-control authority**. It consumes frames and produces results; it never
+commands the vehicle. See [`ai_disease_detection/README.md`](ai_disease_detection/README.md)
+for the full module documentation.
 
-`camera.type` selects how frames are captured:
+| Configuration | Model | Classes | Notes |
+|---|---|---|---|
+| Production | `india_v1_fast.onnx` (DINOv2 ViT-B/14, 4-bit weights re-exported as fp32 MatMul) | 387 crop–disease classes over 59 crops | ARM64-friendly build; upstream macro-F1 0.906 clean / 0.926 crop-given / 0.744 field |
+| Field-verified | `cropguard.static-int8.onnx` / `cropguard_int8.onnx` (int8 ResNet-50) | 38 PlantVillage classes | 23,833,096 bytes; produced the field-verified results |
 
-| `type` | Path | Use for |
-| --- | --- | --- |
-| `auto` (default) | OpenCV V4L2, with a raw-Bayer (`GB10`) probe first | USB webcams and V4L2 sensors |
-| `picamera2`, `csi`, `pi` | libcamera via picamera2 | Raspberry Pi CSI modules (OV5647, IMX219) |
+Model weights are large binaries and are **not committed**. Place them under
+`ai_disease_detection/models/`. The shipped `labels.txt` has 387 entries, so the
+38-class cropguard exports require a 38-line label list to be restored alongside
+them; the implementation raises a label-count mismatch instead of guessing.
 
-Use `picamera2` for a Pi camera module. A CSI sensor exposes `/dev/video0` as a
-raw Bayer/ISP node, and reading that node with OpenCV can stall or abort the
-whole process; libcamera owns buffer negotiation, so the picamera2 backend is
-the reliable one. If picamera2 is missing, the service reports
-`CAMERA_UNAVAILABLE` and keeps running rather than crashing.
+### Processing pipeline
 
-picamera2 is an apt package (`python3-picamera2`), not a PyPI dependency, so a
-virtualenv cannot see it by default. `scripts/setup_environment.sh` writes a
-`.pth` file exposing `/usr/lib/python3/dist-packages` to the venv, but only when
-the venv and system interpreters share a major.minor version (otherwise the
-extension modules would fail to load). Verify the camera is enumerated:
+1. **Frame acquisition** — USB webcam (V4L2), Raspberry Pi CSI (libcamera/picamera2), or video file.
+2. **Image-quality gate** — reject frames that are too dark, over-exposed, blurred, too small or flat, with a stated reason.
+3. **Tiling decision** — frames larger than the tile are split into tiles so a leaf is not reduced to a fraction of the network input.
+4. **Preprocessing** — resize to the model input, convert to RGB, apply the configured normalisation (`imagenet`, `divide_255`, `none`).
+5. **Inference** — ONNX Runtime CPU provider with a cached session.
+6. **Interpretation** — logits to probabilities, best class, confidence threshold, `Unknown` when the threshold is not met.
+7. **Affected-area derivation** — per-tile boxes filtered against an HSV vegetation mask, then segmented.
+8. **Presentation** — annotated overlay, map plotting and filing in the disease gallery.
 
-```bash
-rpicam-hello --list-cameras   # must list the module
-curl -s localhost:8000/api/camera/status
-```
+| Quality gate | Threshold |
+|---|---|
+| Minimum / maximum brightness | 18.0 / 245.0 |
+| Minimum blur score | 12.0 |
+| Minimum width / height | 32 px / 32 px |
+| Minimum contrast (std dev) | 4.0 |
+| Reliable-prediction confidence | 0.50 |
 
-If no camera is listed after a reboot, power-cycle is not the fix — reseat the
-CSI ribbon cable at both ends; the kernel log will show no `unicam` probe at
-all when the sensor is not enumerated.
+Tiled sliding-window inference uses `tile_size = 224` and `stride = 224`. Measured
+behaviour with the 38-class int8 model: a leaf covering ≥ 75 % of the tile yields a
+reliable class (~0.73+ confidence), ~60 % yields `Unknown` (~0.59), and a
+background-dominant frame is classified as a background crop or healthy.
 
-## Pixhawk (ArduPilot) setup
+### Raspberry Pi performance
 
-This repository assumes ArduPilot is responsible for stabilized flight control and failsafe behavior. The Pi does not replace the flight controller.
+Measured on a Raspberry Pi 4 Model B Rev 1.5 (4 cores, 905 MB RAM), ONNX Runtime
+1.32.0, same input and same predictions:
 
-Typical workflow:
+| Build | Weights | Inference | vs original |
+|---|---|---|---|
+| `india_v1.onnx` (4-bit `MatMulNBits`) | 57 MB | 3574 ms | — |
+| `india_v1_fast.onnx` (`--convert fc2`) | 153 MB | **1844 ms** | **1.94× faster** |
+| full fp32 (`--convert all`) | 326 MB | 1576 ms | 2.27× faster |
 
-1. Flash ArduPilot using Mission Planner.
-2. Configure the airframe and calibrations.
-3. Connect the Pixhawk serial/telemetry link to the Pi.
-4. Verify serial device presence such as `/dev/ttyACM0` or `COM9`.
-5. Ensure MAVLink heartbeat is present before starting autonomous behavior.
+Maximum logit difference between the original and the rebuilt model is **9e-06**;
+class predictions and confidences are unchanged. On a development PC the ResNet-50
+int8 model runs at roughly 212 ms per inference.
 
-The project includes a MAVLink heartbeat check script:
+## Wireless / contact charging
 
-```bash
-python3 scripts/check_mavlink.py
-```
+The project title specifies wireless charging. The detailed design in the report
+describes a **conductive contact-based landing dock** (copper pads, pogo pins, a
+relay and a safety interlock); the two descriptions share the same software
+supervisor. **Only the software supervision layer is implemented.** The physical
+charging station — coils or contact pads, power electronics, alignment structure and
+protection — is specified as a design and has **not** been built or tested.
 
-This script checks whether the configured serial device or UDP/TCP target exists and whether the MAVLink connection can receive a heartbeat.
+The implemented supervisor (`src/drone/perception/charging.py`, exposed at
+`GET /api/drone/charging`) works from real state, not from a claimed connection:
 
-## MAVLink configuration
+- **Docked** when the drone is disarmed, relative altitude is below 0.25 m, and the
+  flight state is `LANDED` or `DISARMED`.
+- The `auto_charge_on_landing` behaviour rule gates automatic charging; when
+  disabled the state is reported as `auto_charge_disabled`.
+- A **10 s settle period** ignores post-motor voltage rebound.
+- Charging is inferred from the **battery-voltage trend over a 30 s window** using a
+  median-of-halves statistic; a rise of at least **0.02 V over at least five
+  samples** reports `charging` with `source: battery_voltage_trend`. Otherwise the
+  state is `no_charge_rise_detected` or `insufficient_data`.
 
-The development config auto-detects the flight controller, so a Pixhawk plugged
-into a PC over USB (appearing as a `COM5`-style port) connects without editing
-anything:
+The charging supply must remain isolated during flight and whenever the required
+landing conditions are not satisfied. A balance charger (IMAX B6, 3S LiPo) is
+specified for the battery chemistry; a simple two-wire connection must not be
+assumed to provide cell balancing.
 
-```yaml
-# config/development.yaml
-mavlink:
-  connection: auto
-  baud: 115200
-```
+## Dashboard and API
 
-Supported connection spellings (pymavlink syntax — note `udp:`, not `udp://`):
-
-| Target | Value |
-| --- | --- |
-| Auto-detect any flight controller | `auto` |
-| PC, FC on USB | `COM5` (your real port number) |
-| Raspberry Pi direct | `/dev/ttyACM0` |
-| ArduPilot SITL | `udp:127.0.0.1:14540` |
-
-The simulation config is:
-
-```yaml
-# config/simulation.yaml
-mavlink:
-  connection: udp:127.0.0.1:14540
-  baud: 115200
-```
-
-The production config defaults to a local serial device, such as `/dev/ttyACM0`.
-
-### Example runtime environment
-
-```bash
-export MAVLINK_CONNECTION=udp:127.0.0.1:14540
-export MAVLINK_BAUD=115200
-python -m drone.main --config config/simulation.yaml
-```
-
-## Running locally
-
-The project can be run in a local development configuration.
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-python -m drone.main --config config/development.yaml
-```
-
-This starts the Python app and loads the API using the development config.
-
-## Running on a Pi
-
-For the onboard Raspberry Pi runtime:
-
-```bash
-./scripts/install_pi.sh
-cp .env.example .env
-# edit .env to match hardware
-python -m drone.main --config config/production.yaml
-```
-
-Or via the provided startup script:
-
-```bash
-./scripts/start_drone.sh
-```
-
-The default script uses `config/production.yaml` unless you pass a different config.
-
-`config/production.yaml` is the Pi's runtime config. Two of its settings are
-Pi-specific:
-
-- `disease_detection.model_path` points at `india_v1_fast.onnx`, the
-  ARM64-friendly build of the India model. The shipped 4-bit model hits
-  onnxruntime's slow `MatMulNBits` kernel on ARM64; the fast build runs the
-  same weights through a plain fp32 `MatMul` and is ~1.9x quicker with
-  identical predictions. See
-  [`ai_disease_detection/README.md`](ai_disease_detection/README.md#raspberry-pi-performance).
-- `camera.enabled` is `false` until a camera module is actually fitted, so
-  preflight reports `SKIPPED` instead of warning about absent hardware.
-
-### Verifying the deployment
-
-```bash
-curl http://<pi-ip>:8000/api/health
-curl http://<pi-ip>:8000/api/disease/model
-curl -I http://<pi-ip>:8000/          # the dashboard
-```
-
-`/api/health` reports `status: FAULT` while no flight controller is
-connected — that is expected on a bench Pi. The `pi_cpu`, `pi_temp` and
-`pi_disk` checks are the ones that describe the Pi itself.
-
-## Running with SITL
-
-The repository includes a SITL startup helper:
-
-```bash
-./simulation/sitl/start_sitl.sh
-```
-
-This script prints the expected flow and starts the Python app with the simulation config:
-
-```bash
-python -m drone.main --config config/simulation.yaml
-```
-
-The repo’s simulation config sets:
-
-- `mavlink.connection: udp:127.0.0.1:14540`
-- `camera.enabled: false`
-- `obstacle_avoidance.enabled: false`
-- `precision_landing.enabled: true`
-- `disease_detection.enabled: false`
-
-This does not imply a fully validated real-world autonomous flight. It is intended for local simulation and software validation.
-
-## Dashboard
-
-The dashboard is a Vite + React app located in `dashboard/`.
-
-### Install and run
+The dashboard is a Vite + React application in `dashboard/`, with seven pages —
+**Live View, Drone View, Mission Planner, Plant Health, Disease Gallery, Flight
+Health and Logs** — and shared components including the live video panel, safety
+banner, flight-mode card, obstacle panel, flight-error alert, behaviour-rule
+editor, disease-marking modal and a three.js vehicle view. The geospatial view uses
+Leaflet. In production it is served from `dashboard/dist` by the same FastAPI process.
 
 ```bash
 cd dashboard
-npm install
-npm run dev
+npm ci
+npm run build      # outputs dashboard/dist
 ```
 
-The package manifest (`dashboard/package.json`) defines:
+WebSocket channels: `/ws/telemetry`, `/ws/events`, `/ws/health`, `/ws/mission`.
 
-```json
-{
-  "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
-  },
-  "dependencies": {
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
-  }
-}
-```
-
-The UI is expected to consume the FastAPI backend over the local API and websocket endpoints. The websocket server in `src/drone/api/websocket.py` exposes:
-
-- `/ws/telemetry`
-- `/ws/events`
-- `/ws/health`
-- `/ws/mission`
-
-## Mission and survey features
-
-The application includes mission, boundary, survey, and autonomous planning logic in the `src/drone` modules:
-
-- `autonomy/flight_manager.py`
-- `autonomy/mission_manager.py`
-- `autonomy/geofence.py`
-- `autonomy/return_to_home.py`
-- `mapping/survey_planner.py`
-- `mapping/boundary_mapper.py`
-- `mapping/coverage_planner.py`
-- `mapping/waypoint_generator.py`
-
-The repository also includes sample mission/boundary data:
-
-- `data/missions/example.yaml`
-- `data/boundaries/example.geojson`
-
-The API supports:
+Selected REST endpoints (50 routes in total):
 
 ```bash
-GET /api/missions
-POST /api/missions
-GET /api/missions/{mid}
-POST /api/missions/{mid}/start
-POST /api/missions/{mid}/abort
-
-POST /api/boundaries
-POST /api/boundaries/import-kml
-POST /api/survey/generate
-```
-
-These endpoints are implemented in `src/drone/api/server.py` and should be treated as real, repository-backed interfaces.
-
-## Health, telemetry, and API
-
-The FastAPI server exposes the following primary endpoints:
-
-```bash
-GET /api/health
-GET /api/drone/status
-GET /api/drone/telemetry
-GET /api/drone/preflight
+GET  /api/health
+GET  /api/drone/status
+GET  /api/drone/telemetry
+GET  /api/drone/preflight
+GET  /api/drone/charging
+GET  /api/drone/mavlink-diag
 POST /api/drone/arm
 POST /api/drone/takeoff
 POST /api/drone/rtl
 POST /api/drone/land
-GET /api/detections
-GET /api/logs
+GET  /api/missions
+POST /api/missions
+POST /api/missions/{mid}/start
+POST /api/missions/{mid}/abort
+POST /api/boundaries
+POST /api/boundaries/import-kml
+POST /api/survey/generate
+GET  /api/detections
+GET  /api/logs
+GET  /api/disease/model
+POST /api/disease/analyze
 ```
 
-### Health check
+## Mission and survey operation
 
-```bash
-curl -sf http://localhost:8000/api/health
-```
+The companion application converts an operator-supplied field boundary into a
+mission:
 
-### Status telemetry
+1. Submit a boundary as GeoJSON, or import it from KML.
+2. Generate a boustrophedon coverage path with the configured overlap.
+3. Validate the path against altitude, speed and geofence limits.
+4. Convert it to MAVLink mission items and upload, clearing the existing mission first.
+5. Supervise the mission phase and telemetry; return-to-home or land as configured.
 
-```bash
-curl http://localhost:8000/api/drone/status
-curl http://localhost:8000/api/drone/telemetry
-```
+ArUco precision landing uses a DICT_4X4_50 marker on the pad: while the marker is
+visible the controller issues positional corrections, and once the offset is inside a
+±0.06 normalised window it continues the descent. If the marker is lost beyond the
+timeout it aborts the precision approach and falls back to a plain GPS landing.
 
-### Health script
+## Safety model
 
-```bash
-./scripts/health_check.sh
-```
-
-This script performs a basic health check against the local API endpoint.
-
-## Safety and degraded mode
-
-Safety rules are mandatory in this project:
+Safety rules are mandatory and non-negotiable:
 
 1. ArduPilot safety and failsafes are authoritative.
-2. The Pi should never claim flight readiness without a real health check.
+2. The Pi never claims flight readiness without a real health check.
 3. A UI status is not equivalent to flight readiness.
-4. If a camera, sensor, or model is unavailable, the system must report a degraded or unavailable state rather than a ready state.
+4. If a camera, sensor or model is unavailable, the system reports a degraded or
+   unavailable state rather than a ready state.
 
-The repo explicitly implies this pattern through the configuration and health-checking approach. Some modules provide warnings for unavailable hardware and degraded functionality. The documentation should not claim `READY` unless a real check has passed.
+The preflight gate evaluates the flight controller, battery, GNSS, EKF and
+geofence, and the failsafe supervisor raises recommended actions with hysteresis,
+cooldowns and rate limiting. Status conditions such as `CAMERA_UNAVAILABLE`,
+`OBSTACLE_SENSOR_UNAVAILABLE`, `MODEL_NOT_AVAILABLE` and `DEGRADED` are safety
+signals, not marketing states.
 
-The project uses status conditions such as:
+## Results and evaluation
 
-- `CAMERA_UNAVAILABLE`
-- `OBSTACLE_SENSOR_UNAVAILABLE`
-- `MODEL_NOT_AVAILABLE`
-- `DEGRADED`
+Three classes of evidence are reported separately and never combined: simulation and
+unit evidence, bench evidence against real hardware, and field evidence.
 
-These are safety concerns, not marketing states.
+**Evaluation environments**
 
-## Troubleshooting
+| Environment | Hardware / software | Role |
+|---|---|---|
+| Development workstation | Windows PC, Python 3.14, ONNX Runtime | Link/mode verification, API and dashboard development, inference latency |
+| Target platform | Raspberry Pi 4 Model B Rev 1.5, Debian 13, Python 3.13, ONNX Runtime 1.32.0 | Deployment, ARM64 inference characterisation, camera and field operation |
+| Simulation | SITL instance over UDP `udp:127.0.0.1:14540` | Waypoint mission and telemetry-path validation without hardware |
+| Field | Assembled quadcopter outdoors, GNSS lock | Outdoor flight, GPS acquisition, live camera and disease inference |
 
-### Common checks
+**Flight-control and MAVLink link**
+
+| Field | Value |
+|---|---|
+| Port | COM9 |
+| USB VID:PID | 1209:5741 |
+| Autopilot | 3 (ArduPilot) |
+| Vehicle type | 2 (quadrotor) |
+| Mode at connection | STABILIZE (custom_mode = 0) |
+| Armed at connection | false |
+
+Heartbeat reception, auto-detection, reconnection after re-plug and `BAD_DATA`
+handling were all confirmed. Baud discovery probes 115200, 57600, 38400, 230400,
+19200 and 9600; the learned value (57600 on the bench) is persisted to
+`data/mavlink_baud.json` and reloaded on the next start.
+
+**AI model evaluation (examples)**
+
+| Test image | Detection | Confidence |
+|---|---|---|
+| Corn/maize leaf | Healthy crop | 88% |
+| Strawberry leaf | Leaf scorch | 82% |
+| Poor-quality image | Rejected | — |
+
+Dataset validation does not automatically establish equivalent performance on
+drone images under outdoor conditions.
+
+**Companion computer and communication**
+
+| Parameter | Result |
+|---|---|
+| Raspberry Pi startup | Pass — cold boot to a responsive dashboard |
+| MAVLink connection | Pass — heartbeat confirmed on the Pi over the GPIO UART |
+| Telemetry | Pass — live stream; outdoor field test confirmed GNSS lock, voltage and percentage |
+| FastAPI backend | Pass — 50 REST routes; live probe returned HTTP 200 on all 18 endpoints tested |
+| WebSocket | Pass — all four channels connected and delivered a first frame |
+| Dashboard | Pass — served from `dashboard/dist` by the same FastAPI process |
+
+## Limitations
+
+- **Simulation**: SITL cannot reproduce wind, vibration, battery behaviour or sensor noise.
+- **Navigation**: accuracy depends on satellite availability, calibration and environment.
+- **AI**: performance depends on the training dataset, image quality, lighting and field conditions.
+- **Embedded processing**: the 387-class model is heavy for a Pi 4, so a leaf must fill roughly two-thirds of a tile for a reliable result at close range.
+- **Charging**: the physical wireless/contact dock has not been built or tested; only the software supervisor exists.
+- **Communication**: the companion application depends on a reliable link to the flight controller.
+
+## Future scope
+
+1. Build and test the charging station (coils/pads, power electronics, alignment, protection, and a documented transfer-efficiency protocol).
+2. Fly a programmed survey mission end-to-end and capture real flight logs.
+3. Validate precision landing and coil/contact alignment against a physical dock.
+4. Add a leaf region-of-interest stage so detection works at true flying altitude.
+5. Use a more capable edge computer or AI accelerator to reduce per-tile cost.
+6. Distil or uniformly quantise the model to shrink its memory footprint.
+7. Add multispectral and thermal imaging, and a more principled vegetation mask.
+8. Build a weatherproof charging enclosure.
+9. Improve coupling reliability with landing guides, contact sensing and cleaning.
+10. Improve battery management with temperature monitoring and current-based charging detection.
+
+## Testing and validation
+
+The automated suite covers mode encoding, MAVLink device resolution, the
+command-acknowledgement race, flight-error classification, the flight-state machine,
+configuration, the event bus, safety checks, obstacle avoidance, survey planning and
+coverage, telemetry sanitisation, the crop-AI adapter, the in-flight crop monitor,
+disease marking, camera backend selection and reconnection, the API contract, the
+companion-health endpoint, the frontend contract, and the AI module's preprocessing,
+tiling, image-quality, label-strictness and result-shaping logic.
 
 ```bash
-python3 scripts/check_mavlink.py
-curl -sf http://localhost:8000/api/health
-ls -l /dev/ttyACM*
-```
-
-### Typical issues
-
-- No MAVLink heartbeat: check the serial device path and baud rate.
-- API not responding: confirm the Python server is running and listening on port 8000.
-- Dashboard not updating: verify the backend is running and websocket endpoints are accessible.
-- SITL not connecting: confirm the PX4 SITL instance is running on `udp:127.0.0.1:14540`.
-- Mission logic not starting: verify the mission or boundary data is valid and the drone is not in a preflight-failed state.
-
-## Documentation index
-
-The repository includes focused documentation pages under `docs/`:
-
-- `docs/architecture.md` — system architecture and role split
-- `docs/hardware.md` — hardware expectations
-- `docs/installation.md` — installation steps
-- `docs/raspberry-pi-setup.md` — Pi setup
-- `docs/pixhawk-setup.md` — PX4 and Pixhawk setup
-- `docs/mavlink.md` — MAVLink configuration
-- `docs/flight-modes.md` — high-level flight-state guidance
-- `docs/mission-planning.md` — mission planning and execution guidance
-- `docs/farm-surveying.md` — survey workflows
-- `docs/boundary-mapping.md` — field mapping and boundary handling
-- `docs/precision-landing.md` — landing-specific behavior
-- `docs/obstacle-avoidance.md` — obstacle handling and safety constraints
-- `docs/plant-disease-detection.md` — disease recognition workflow
-- `docs/telemetry.md` — telemetry data and monitoring
-- `docs/safety.md` — safety policies
-- `docs/troubleshooting.md` — troubleshooting and bench checks
-
-## Tests and validation
-
-The project uses pytest and is organized into unit, integration, simulation, and hardware tests.
-
-### Run the unit/integration checks
-
-```bash
+# unit + integration (what CI runs)
 pytest tests/unit tests/integration -q
-```
 
-This matches the CI workflow in `.github/workflows/ci.yml`.
-
-### Linting
-
-```bash
+# lint
 ruff check src tests
-```
 
-### Local convenience commands
-
-```bash
+# local convenience
 make install
 make test
 make lint
@@ -740,12 +596,57 @@ make run
 make sim
 ```
 
-## Final note
+The current tree passes **322 unit and integration tests** and a clean `ruff` run;
+this is enforced by the GitHub Actions workflow in `.github/workflows/ci.yml`.
 
-This is a developing drone automation project whose safety model is intentionally conservative. The repository is structured for experimentation, local validation, SITL testing, and real hardware bring-up, but no real flight should be claimed without actual hardware and safety verification.
+## Documentation
 
-The project should be treated as a Pi + PX4 companion-controller stack with real safety boundaries, not as a black-box autonomous drone system that is ready for unverified flight operations.
+Focused guides live under `docs/`:
+
+- `docs/architecture.md` — system architecture and role split
+- `docs/hardware.md` and `docs/hardware/` — hardware expectations and testing
+- `docs/installation.md` — installation steps
+- `docs/raspberry-pi-setup.md` — Pi setup
+- `docs/pixhawk-setup.md` and `docs/pixhawk-usb-recovery.md` — flight-controller setup and recovery
+- `docs/mavlink.md` — MAVLink configuration
+- `docs/flight-modes.md` — flight-state guidance
+- `docs/mission-planning.md` — mission planning and execution
+- `docs/farm-surveying.md` — survey workflows
+- `docs/boundary-mapping.md` — field mapping and boundary handling
+- `docs/precision-landing.md` — landing behaviour
+- `docs/obstacle-avoidance.md` — obstacle handling and safety constraints
+- `docs/plant-disease-detection.md` — disease recognition workflow
+- `docs/telemetry.md` — telemetry and monitoring
+- `docs/safety.md` — safety policies
+- `docs/troubleshooting.md` — troubleshooting and bench checks
+
+## References
+
+1. S. Sankaran et al., "Low-altitude, high-resolution aerial imaging systems for row and field crop phenotyping: A review," *European Journal of Agronomy*, vol. 70, pp. 112–123, 2015.
+2. P. Tripicchio et al., "Towards smart farming and sustainable agriculture with drones," *IEEE Int. Conf. on Intelligent Environments*, 2015, pp. 140–143.
+3. A.-K. Mahlein, "Plant disease detection by imaging sensors," *Plant Disease*, vol. 100, no. 2, pp. 241–251, 2016.
+4. M. Tan and Q. V. Le, "EfficientNet: Rethinking model scaling for convolutional neural networks," *ICML*, PMLR vol. 97, pp. 6105–6114, 2019.
+5. G. Jocher et al., "Ultralytics YOLOv5," GitHub repository.
+6. S. Garrido-Jurado et al., "Automatic generation and detection of highly reliable fiducial markers under occlusion," *Pattern Recognition*, vol. 47, no. 6, pp. 2280–2292, 2014.
+7. ArduPilot Development Team, *ArduPilot Documentation* — https://ardupilot.org/docs/
+8. QGroundControl, *QGroundControl User Guide*.
+9. MAVLink Developer Team, *MAVLink Developer Guide* — https://mavlink.io/en/
+10. Raspberry Pi Ltd., *Raspberry Pi Documentation*.
+
+The complete reference list appears in the project report.
+
+## License
+
+This project is released under the **MIT License**. See [`LICENSE`](LICENSE).
 
 ---
 
-For more details, see the project docs in `docs/` and the code under `src/drone/`.
+**Acknowledgement.** The team thanks Dr. Sanjay Jain (Principal, CMRIT),
+Dr. Susheelkumar Sreedharan P (HOD, ECE) and project guide Dr. Parthasarathy P for
+their support, and the maintainers of ArduPilot, MAVLink, Python, FastAPI and the
+other open-source tools that made this implementation possible.
+
+> This is a developing drone automation project whose safety model is intentionally
+> conservative. It is structured for experimentation, local validation, SITL testing
+> and real hardware bring-up. No real flight should be claimed without actual
+> hardware and safety verification.
