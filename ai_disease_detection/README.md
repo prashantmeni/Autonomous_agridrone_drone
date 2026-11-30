@@ -1,7 +1,8 @@
 # Crop Disease Detection AI (Standalone)
 
 Offline, Raspberry-Pi-compatible plant disease classification. Runs on the Pi as
-a companion to Pixhawk/PX4. **This module has no flight-control authority.**
+a companion to the Pixhawk/ArduPilot flight controller. **This module has no
+flight-control authority.**
 
 > **Software framework: implemented and tested.**
 > **Real disease inference: VERIFIED** with the India v1 model from
@@ -108,10 +109,10 @@ script. Normalisation is configurable in `config.yaml`.
 
 | Reference component | Why excluded |
 |---|---|
-| `sitl_python_script` | ArduPilot SITL — forbidden by project rules |
-| `Arm_Disarm_Drone` | Flight-control authority — must stay with PX4 |
-| `DRONE PARAMETERS` | ArduPilot parameters — PX4/Pixhawk is our stack |
-| `pre_checks` | Pixhawk pre-arm logic via pymavlink — not our concern |
+| `sitl_python_script` | Simulation glue from the reference repo; SITL is handled by this project's own `simulation/` helpers |
+| `Arm_Disarm_Drone` | Flight-control authority — must stay with ArduPilot |
+| `DRONE PARAMETERS` | ArduPilot parameters — owned by the flight controller, not the AI module |
+| `pre_checks` | Pre-arm logic — belongs to the flight controller, not the AI module |
 | YOLOv5 crop/weed detection | Out of scope; would add torch (~200 MB) |
 | `import tensorflow` at runtime | ONNX Runtime suffices, avoiding ~600 MB |
 | Google Colab / Kaggle training code | Training is out of scope |

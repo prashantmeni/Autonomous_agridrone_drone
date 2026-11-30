@@ -1,9 +1,9 @@
-version: "3.9"
 services:
   api:
     build: .
-    image:agridrone:latest
+    image: agridrone:latest
     env_file: .env
+    init: true
     ports:
       - "8000:8000"
     volumes:
@@ -12,4 +12,5 @@ services:
     devices:
       - /dev/ttyACM0:/dev/ttyACM0
     restart: unless-stopped
+    stop_grace_period: 10s
     command: python -m drone.main --config config/production.yaml

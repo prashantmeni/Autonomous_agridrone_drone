@@ -1,10 +1,33 @@
 [project]
 name = "autonomous-smart-farming-drone"
 version = "0.1.0"
-description = "Autonomous Smart Farming Drone - Raspberry Pi companion computer for PX4/Pixhawk"
+description = "Autonomous agricultural drone with a Raspberry Pi companion computer, ArduPilot flight control and on-device crop-disease detection"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
+authors = [{ name = "Prashant Meni", email = "prashantmeni2005@gmail.com" }]
+keywords = [
+  "agriculture",
+  "ardupilot",
+  "computer-vision",
+  "drone",
+  "mavlink",
+  "onnx",
+  "precision-agriculture",
+  "raspberry-pi",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
   "fastapi>=0.110",
   "uvicorn[standard]>=0.29",
@@ -24,12 +47,19 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.4", "mypy>=1.9", "httpx>=0.27"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.4", "mypy>=1.9", "httpx>=0.27", "pre-commit>=3.7"]
 pi = ["picamera2>=0.3", "tflite-runtime>=2.14"]
 test = ["pytest>=8", "pytest-asyncio>=0.23", "httpx>=0.27"]
 
 [project.scripts]
 drone = "drone.cli.main:app"
+
+[project.urls]
+Homepage = "https://github.com/prashantmeni/Autonomous_agridrone_drone"
+Repository = "https://github.com/prashantmeni/Autonomous_agridrone_drone"
+Documentation = "https://github.com/prashantmeni/Autonomous_agridrone_drone/tree/main/docs"
+Issues = "https://github.com/prashantmeni/Autonomous_agridrone_drone/issues"
+Changelog = "https://github.com/prashantmeni/Autonomous_agridrone_drone/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["setuptools>=61"]
@@ -62,6 +92,7 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 addopts = "-m 'not hardware and not simulation'"
 markers = [
   "hardware: requires physical hardware",

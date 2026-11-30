@@ -4,6 +4,7 @@
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-Raspberry%20Pi%20%7C%20ArduPilot-informational.svg)
+![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)
 
 An autonomous precision-agriculture drone built around a **Raspberry Pi companion
 computer** and a **Pixhawk 2.4.8 flight controller running ArduPilot**. The Pi
@@ -47,6 +48,8 @@ hardware and safety verification.
 - [Future scope](#future-scope)
 - [Testing and validation](#testing-and-validation)
 - [Documentation](#documentation)
+- [Contributing](#contributing)
+- [Citation](#citation)
 - [References](#references)
 - [License](#license)
 
@@ -601,7 +604,8 @@ this is enforced by the GitHub Actions workflow in `.github/workflows/ci.yml`.
 
 ## Documentation
 
-Focused guides live under `docs/`:
+Focused guides live under [`docs/`](docs/README.md). The full index is in
+[`docs/README.md`](docs/README.md):
 
 - `docs/architecture.md` — system architecture and role split
 - `docs/hardware.md` and `docs/hardware/` — hardware expectations and testing
@@ -619,6 +623,36 @@ Focused guides live under `docs/`:
 - `docs/telemetry.md` — telemetry and monitoring
 - `docs/safety.md` — safety policies
 - `docs/troubleshooting.md` — troubleshooting and bench checks
+
+## Contributing
+
+Contributions are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) for
+the development setup, code conventions and the safety rules that every change
+must respect, and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) for community
+expectations.
+
+- **Bugs / features:** use the GitHub issue forms.
+- **Security:** report privately per [`SECURITY.md`](SECURITY.md).
+- **Before pushing:** `ruff check src tests` and
+  `pytest tests/unit tests/integration -q` must pass (CI runs both).
+
+The companion application must never bypass ArduPilot's authority, and missing
+hardware must stay visible as a degraded state rather than a false "ready".
+
+## Citation
+
+If you use this project in academic work, cite it using the metadata in
+[`CITATION.cff`](CITATION.cff):
+
+```bibtex
+@software{agridrone2026,
+  title  = {Autonomous Agricultural Drone with Wireless Charging for Smart Farming},
+  author = {Nikhil, L. and Meni, Prashant and KeshavaKumar, B. and Upase, Saish Jagdish},
+  year   = {2026},
+  url    = {https://github.com/prashantmeni/Autonomous_agridrone_drone},
+  license = {MIT}
+}
+```
 
 ## References
 

@@ -1,0 +1,72 @@
+name: Bug report
+description: Report a reproducible software problem
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem. Please **do not** attach
+        secrets, personal data or full flight logs you are not allowed to share.
+        For security vulnerabilities, follow [SECURITY.md](../SECURITY.md)
+        instead of opening a public issue.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: A clear and concise description of the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start the application with ...
+        2. Call POST /api/...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Where did this happen?
+      multiple: true
+      options:
+        - Development PC
+        - Raspberry Pi
+        - SITL / simulation
+        - Real hardware
+        - Dashboard only
+        - AI disease module
+        - Documentation
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit or version
+      placeholder: e.g. 35732ce or 0.1.0
+  - type: input
+    id: python
+    attributes:
+      label: Python / OS
+      placeholder: e.g. Python 3.11 on Raspberry Pi OS (Debian 13)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Paste only the excerpt that shows the failure.
+      render: shell

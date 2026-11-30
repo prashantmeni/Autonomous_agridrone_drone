@@ -1,0 +1,39 @@
+cff-version: 1.2.0
+message: "If you use this software or its documentation, please cite it as below."
+title: "Autonomous Agricultural Drone with Wireless Charging for Smart Farming"
+abstract: >-
+  A precision-agriculture drone platform built around a Raspberry Pi companion
+  computer and a Pixhawk 2.4.8 flight controller running ArduPilot. The companion
+  application provides MAVLink telemetry, autonomous waypoint and survey
+  missions, geofencing and failsafes, ArUco precision landing, and on-device
+  ONNX crop-disease detection, all exposed through a FastAPI backend and a React
+  dashboard.
+type: software
+version: 0.1.0
+date-released: "2026-11-30"
+license: MIT
+repository-code: "https://github.com/prashantmeni/Autonomous_agridrone_drone"
+url: "https://github.com/prashantmeni/Autonomous_agridrone_drone"
+keywords:
+  - agriculture
+  - ardupilot
+  - computer-vision
+  - drone
+  - mavlink
+  - onnx
+  - precision-agriculture
+  - raspberry-pi
+authors:
+  - family-names: "Nikhil"
+    given-names: "L"
+    affiliation: "CMR Institute of Technology, Bengaluru"
+  - family-names: "Meni"
+    given-names: "Prashant"
+    affiliation: "CMR Institute of Technology, Bengaluru"
+    email: "prashantmeni2005@gmail.com"
+  - family-names: "KeshavaKumar"
+    given-names: "B"
+    affiliation: "CMR Institute of Technology, Bengaluru"
+  - family-names: "Upase"
+    given-names: "Saish Jagdish"
+    affiliation: "CMR Institute of Technology, Bengaluru"

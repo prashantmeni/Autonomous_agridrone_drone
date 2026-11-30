@@ -1,64 +1,57 @@
+# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
 venv/
+build/
+dist/
+
+# Environment
 .env
 !.env.example
-data/logs/*
-data/*.db
-*.db
-!data/logs/.gitkeep
-node_modules/
-dashboard/dist/
+
+# Caches and local tooling
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-*.log
-.DS_Store
+.opencode/
+.opencodeignore
 
-# Trained model weights and artifacts. These are large binaries; do not commit
-# them without being asked explicitly.
+# Node / frontend
+node_modules/
+dashboard/dist/
+
+# Runtime data and logs
+data/logs/*
+!data/logs/.gitkeep
+**/data/logs/*
+!**/data/logs/.gitkeep
+*.db
+*.log
+data/behaviour.json
+data/mavlink_baud.json
+data/models/
+
+# Trained model weights and large artifacts (see ai_disease_detection/models/)
 *.onnx
-# ONNX external-data companion files (india_v1_fast.onnx.data and friends).
 *.onnx.data
 *.h5
 *.keras
 *.tflite
 *.pt
 *.pth
-ai_disease_training/output/*
-!ai_disease_training/output/README.txt
 
-# PlantVillage dataset, in case it is extracted inside the repo.
+# Datasets, in case PlantVillage is extracted inside the repo
 data/New Plant Diseases Dataset*/
-ai_disease_training/data/
 
-# Local scratch: caches, archives and stray patches.
-.ruff_cache/
+# Local scratch: archives and stray patches
 *.zip
 *.patch
 *.tar.gz
 
-# Uploaded models live here; keep them out of the repo.
-data/models/
-
-# Telemetry logs written at runtime.
-data/logs/
-!data/logs/.gitkeep
-# Same, for any module that resolves its own data dir at runtime.
-**/data/logs/
-**/data/*.db
-
-# Operator behaviour rules, written on first run and updated from the API.
-data/behaviour.json
-
-# Remembered MAVLink baud rate, written at runtime to survive reboots.
-data/mavlink_baud.json
-
-# Editor / assistant tooling scratch files.
-.opencodeignore
-.opencode/
+# OS / editor
+.DS_Store
 
 # Temporary and runtime files
 temp_grab.py
