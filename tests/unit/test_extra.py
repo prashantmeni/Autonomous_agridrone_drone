@@ -1,6 +1,8 @@
+from drone.autonomy.geofence import Geofence
 from drone.mapping.kml import kml_to_geojson
 from drone.mapping.survey_planner import SurveyPlanner
-from drone.autonomy.geofence import Geofence
+
+
 def test_kml():
     gj = kml_to_geojson("<kml><coordinates>77,12 77.01,12 77.01,12.01 77,12</coordinates></kml>")
     assert gj["type"] == "Polygon"

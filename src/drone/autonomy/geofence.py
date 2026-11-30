@@ -1,6 +1,7 @@
 """Geofence polygon check (ray casting). Pure logic, fully tested."""
 from __future__ import annotations
 
+
 def point_in_polygon(lat: float, lon: float, polygon: list[tuple[float, float]]) -> bool:
     inside = False
     n = len(polygon)

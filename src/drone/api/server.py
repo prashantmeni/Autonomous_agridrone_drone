@@ -1,14 +1,16 @@
 """FastAPI app: health, drone, missions, boundaries, survey, detections. Dangerous endpoints gated."""
 from __future__ import annotations
+
+import logging
 import time
 import uuid
 from pathlib import Path
-from fastapi import FastAPI, HTTPException, Depends, Header, UploadFile, File, Form
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, Response
-from .schemas import TakeoffReq, MissionCreate, BoundaryCreate, SurveyReq
 
-import logging
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response, StreamingResponse
+
+from .schemas import BoundaryCreate, MissionCreate, SurveyReq, TakeoffReq
 
 log = logging.getLogger("drone.api.server")
 
@@ -98,8 +100,8 @@ def create_app(drone_app) -> FastAPI:
 
     @app.get("/api/health")
     async def health():
-        from ..telemetry.metrics import pi_stats
         from ..mavlink.health import evaluate
+        from ..telemetry.metrics import pi_stats
         snap = drone_app.tstore.snap
         stats = pi_stats()
         # The dashboard renders the companion computer's CPU, temperature and
@@ -137,17 +139,21 @@ def create_app(drone_app) -> FastAPI:
 
     @app.get("/api/drone/param")
     async def get_param(name: str):
-        from ..mavlink import parameters as P
         import asyncio
+
+        from ..mavlink import parameters as P
         val = await asyncio.to_thread(P.read_param, drone_app.conn, name)
         if val is None: raise HTTPException(404, f"parameter {name} not found")
         return {"name": name, "value": val}
 
     @app.post("/api/drone/arm")
     async def arm(_=Depends(guard)):
+        import asyncio
+        import logging
+        import time
+
         from ..mavlink import commands as C
         from ..safety.flight_safety import preflight_check
-        import asyncio, logging, time
         log = logging.getLogger("drone.api.arm")
         snap = drone_app.tstore.snap
         pf = preflight_check(drone_app)
@@ -170,9 +176,11 @@ def create_app(drone_app) -> FastAPI:
 
     @app.post("/api/drone/disarm")
     async def disarm(_=Depends(guard)):
-        from ..mavlink import commands as C
+        import asyncio
+        import logging
+
         from ..core.state import FlightState
-        import asyncio, logging
+        from ..mavlink import commands as C
         log = logging.getLogger("drone.api.arm")
         ok, why = await asyncio.to_thread(C.disarm, drone_app.conn)
         if not ok:
@@ -269,6 +277,7 @@ def create_app(drone_app) -> FastAPI:
     @app.get("/api/camera/snapshot")
     async def camera_snapshot():
         import asyncio
+
         from ..runtime import get_services
         svc = get_services(drone_app)
         svc.start()
@@ -315,6 +324,7 @@ def create_app(drone_app) -> FastAPI:
     @app.post("/api/drone/mode")
     async def set_mode(payload: dict, _=Depends(guard)):
         import asyncio
+
         from ..mavlink import commands as C
         mode = (payload or {}).get("mode", "").upper()
         if not mode:
@@ -501,11 +511,12 @@ def create_app(drone_app) -> FastAPI:
         within diseased tiles are color-segmented for the leaf-level overlay.
         """
         import asyncio
-        import cv2
         import time
-        from pathlib import Path
         from datetime import datetime
-        from ..runtime import get_services
+        from pathlib import Path
+
+        import cv2
+
         from ..perception import crop_ai
         from ..perception.disease_marking import (
             build_tile_boxes,
@@ -513,6 +524,7 @@ def create_app(drone_app) -> FastAPI:
             filter_disease_boxes,
             segment_affected_areas,
         )
+        from ..runtime import get_services
 
         cfg = drone_app.cfg.disease_detection
         want_mark = False
@@ -692,11 +704,12 @@ def create_app(drone_app) -> FastAPI:
         # Nothing analysed yet: fall back to a whole-frame colour scan so the
         # operator still gets a hint, labelled with whatever class we know.
         import cv2
-        from ..runtime import get_services
+
         from ..perception.disease_marking import (
             draw_labelled_overlay,
             segment_affected_areas,
         )
+        from ..runtime import get_services
 
         svc = get_services(drone_app)
         svc.start()
@@ -766,7 +779,7 @@ def create_app(drone_app) -> FastAPI:
 
     @app.post("/api/boundaries")
     async def bcreate(b: BoundaryCreate):
-        from ..mapping.survey_planner import validate_geojson, BoundaryMapper
+        from ..mapping.survey_planner import BoundaryMapper, validate_geojson
         ok, errs = validate_geojson(b.geojson)
         if not ok: raise HTTPException(400, str(errs))
         stats = BoundaryMapper.stats(b.geojson)
@@ -786,8 +799,8 @@ def create_app(drone_app) -> FastAPI:
         return {"id": bid, "geojson": gj, **stats}
     @app.post("/api/survey/generate")
     async def survey(r: SurveyReq):
-        from ..mapping.survey_planner import SurveyPlanner
         from ..autonomy.geofence import Geofence
+        from ..mapping.survey_planner import SurveyPlanner
         try:
             p = SurveyPlanner(r.altitude_m, r.speed_mps, r.overlap)
         except ValueError as e:

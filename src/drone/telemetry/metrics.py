@@ -10,12 +10,15 @@ from the outside, so the under-voltage flags travel with the stats and the
 health check turns them into a visible WARN/FAIL.
 """
 from __future__ import annotations
+
 import re
-import shutil
 import subprocess
 import time
-try: import psutil
-except ImportError: psutil = None
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
 
 # vcgencmd get_throttled bit layout (Raspberry Pi firmware).
 _UV_NOW = 0x1              # under-voltage right now

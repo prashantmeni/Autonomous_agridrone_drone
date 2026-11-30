@@ -1,8 +1,9 @@
 """Cached telemetry snapshot parsed from MAVLink messages."""
 from __future__ import annotations
+
 import math
 import time
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 
 
 def _finite(value, default=0.0):

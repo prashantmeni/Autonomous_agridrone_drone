@@ -1,6 +1,9 @@
 """Structured logging with flight_id context."""
 from __future__ import annotations
-import logging, sys, json
+
+import json
+import logging
+import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 

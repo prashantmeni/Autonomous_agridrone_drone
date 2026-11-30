@@ -1,8 +1,10 @@
 """Lightweight async event bus."""
 from __future__ import annotations
+
 import asyncio
 from collections import defaultdict
 from typing import Callable
+
 
 class EventBus:
     def __init__(self):

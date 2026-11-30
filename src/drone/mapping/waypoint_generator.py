@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+
 def to_mavlink_mission(wps: list[dict]) -> list[dict]:
     out = []
     for i, w in enumerate(wps):

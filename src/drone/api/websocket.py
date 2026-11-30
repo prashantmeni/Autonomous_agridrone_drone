@@ -1,6 +1,7 @@
 from __future__ import annotations
+
 from fastapi import APIRouter, WebSocket
-import asyncio
+
 router = APIRouter()
 
 @router.websocket("/ws/telemetry")

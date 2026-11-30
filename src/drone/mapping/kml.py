@@ -1,6 +1,9 @@
 """KML <coordinates>lon,lat[,alt] → GeoJSON Polygon."""
 from __future__ import annotations
+
 import re
+
+
 def kml_to_geojson(kml: str) -> dict:
     m = re.search(r"<coordinates>(.*?)</coordinates>", kml, re.S | re.I)
     if not m: raise ValueError("no <coordinates> in KML")

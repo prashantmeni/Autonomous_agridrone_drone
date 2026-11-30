@@ -1,18 +1,21 @@
 """App lifecycle: wires config, db, mavlink, telemetry loop, api."""
 from __future__ import annotations
-import asyncio, logging
+
+import asyncio
+import logging
 from functools import partial
-from ..core.config import AppConfig
-from ..mavlink.connection import MavlinkConnection
-from ..mavlink.telemetry import TelemetryStore
+
 from ..autonomy.mission_manager import MissionManager
 from ..autonomy.modes import ModeController
+from ..core.config import AppConfig
+from ..core.state import FlightStateMachine
+from ..db.store import Database
+from ..mavlink.connection import MavlinkConnection
+from ..mavlink.telemetry import TelemetryStore
 from ..perception.avoidance import AvoidanceSupervisor
 from ..safety.failsafe_supervisor import FailsafeSupervisor
-from ..telemetry.recorder import TelemetryRecorder
 from ..telemetry import publisher as pub
-from ..db.store import Database
-from ..core.state import FlightStateMachine
+from ..telemetry.recorder import TelemetryRecorder
 
 log = logging.getLogger("drone.lifecycle")
 

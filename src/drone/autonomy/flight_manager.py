@@ -1,7 +1,11 @@
 """High-level flight orchestration with preflight gate. Never blindly commands flight."""
 from __future__ import annotations
-import asyncio, logging
+
+import asyncio
+import logging
+
 from ..core.state import FlightState
+
 log = logging.getLogger("drone.autonomy.flight")
 
 class FlightManager:
@@ -36,7 +40,7 @@ class FlightManager:
             raise RuntimeError(msg)
         return {"status": "takeoff commanded", "alt_m": alt_m}
 
-    async def rtl(self): 
+    async def rtl(self):
         from ..mavlink import commands as C
         if not self.app.tstore.snap.armed:
             self.app.fsm.force(FlightState.DISARMED, "RTL ignored - vehicle disarmed")

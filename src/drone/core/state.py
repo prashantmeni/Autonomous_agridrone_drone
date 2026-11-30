@@ -1,8 +1,10 @@
 """Flight state machine: DISARMED -> ... -> LANDED / EMERGENCY / ABORT."""
 from __future__ import annotations
-from enum import Enum
+
 import time
 from dataclasses import dataclass, field
+from enum import Enum
+
 
 class FlightState(str, Enum):
     DISARMED = "DISARMED"

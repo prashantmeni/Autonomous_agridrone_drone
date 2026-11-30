@@ -6,7 +6,6 @@ The dashboard renders the CPU load, SoC temperature and free disk from
 so every one of those panels showed "Companion stats unavailable" even
 though the Pi was reporting perfectly good numbers.
 """
-import pytest
 from fastapi.testclient import TestClient
 
 from drone.main import build_app

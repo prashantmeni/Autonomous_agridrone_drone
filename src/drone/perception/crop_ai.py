@@ -13,10 +13,7 @@ from __future__ import annotations
 import logging
 import sys
 import threading
-import time
 from pathlib import Path
-
-import numpy as np
 
 log = logging.getLogger("drone.perception.crop_ai")
 
@@ -42,8 +39,8 @@ def _ai_module():
         try:
             from ai_disease_detection.ai_disease import (  # noqa: F401
                 config,
-                inference,
                 image_quality,
+                inference,
                 onnx_engine,
                 pipeline,
                 preprocessing,

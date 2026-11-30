@@ -1,6 +1,9 @@
 """Watchdog: detects crash/MAVLink loss/overload. Never commands aircraft; PX4 failsafes authoritative."""
 from __future__ import annotations
-import time, logging
+
+import logging
+import time
+
 log = logging.getLogger("drone.watchdog")
 def check(app) -> dict:
     from .telemetry.metrics import pi_stats

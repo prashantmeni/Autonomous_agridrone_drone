@@ -1,6 +1,7 @@
 """Flight-health evaluation. Never reports READY without real data."""
 from __future__ import annotations
 
+
 def evaluate(snap, cfg, pi_stats: dict, link_timeout_s: float = 15.0) -> dict:
     checks: dict[str, str] = {}
     checks["pixhawk"] = "PASS" if snap.connected else "FAIL"

@@ -8,7 +8,6 @@ CAMERA_UNAVAILABLE without ever reopening the device.
 These tests pin the recovery behaviour without hardware: a fake capture that
 only starts yielding frames after N probes.
 """
-import threading
 import time
 from types import SimpleNamespace
 

@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+
 class GpsMonitor:
     def __init__(self, min_sats=8, max_hdop=1.5): self.min_sats, self.max_hdop = min_sats, max_hdop
     def check(self, snap):

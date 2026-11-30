@@ -1,8 +1,13 @@
 """Typed configuration loader. Env vars override YAML. No hard-coded secrets."""
 from __future__ import annotations
-import os, re, yaml
+
+import os
+import re
 from pathlib import Path
+
+import yaml
 from pydantic import BaseModel, Field
+
 
 class MavlinkConfig(BaseModel):
     # ``auto`` scans for a flight controller (Windows COM over USB as well as

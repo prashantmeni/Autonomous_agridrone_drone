@@ -1,6 +1,10 @@
 """High-level vehicle commands via MAVLink. PX4 executes control loops."""
 from __future__ import annotations
-import logging, threading, time
+
+import logging
+import threading
+import time
+
 log = logging.getLogger("drone.mavlink.cmd")
 
 _ACK_RESULT = {0: "ACCEPTED", 1: "TEMPORARILY_REJECTED", 2: "DENIED",

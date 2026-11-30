@@ -1,6 +1,9 @@
 """Frame skipping / scaling for Pi performance."""
 from __future__ import annotations
+
 import time
+
+
 class FrameProcessor:
     def __init__(self, interval_s: float = 2.0, scale: float = 0.5):
         self.interval = interval_s; self.scale = scale; self._last = 0.0

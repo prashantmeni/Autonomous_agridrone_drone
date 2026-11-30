@@ -1,13 +1,18 @@
 """ArUco/AprilTag landing marker abstraction. Simulation-safe, honest about availability."""
 from __future__ import annotations
+
+
 class LandingDetector:
     def detect(self, frame): raise NotImplementedError
 
 class ArucoDetector(LandingDetector):
     def __init__(self): self.available = self._probe()
     def _probe(self):
-        try: import cv2; return hasattr(cv2, "aruco")
-        except Exception: return False
+        try:
+            import cv2
+            return hasattr(cv2, "aruco")
+        except Exception:
+            return False
     def detect(self, frame):
         if not self.available or frame is None:
             return {"found": False, "status": "DETECTOR_UNAVAILABLE"}

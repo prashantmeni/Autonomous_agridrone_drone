@@ -1,6 +1,8 @@
 """Obstacle framework: sensor-agnostic risk states."""
 from __future__ import annotations
+
 from enum import Enum
+
 
 class ObstacleState(str, Enum):
     CLEAR = "CLEAR"; WARNING = "WARNING"; OBSTACLE_DETECTED = "OBSTACLE_DETECTED"

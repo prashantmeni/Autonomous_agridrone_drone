@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from drone.mavlink.errors import FlightErrorMonitor, _classify
+from drone.mavlink.errors import FlightErrorMonitor
 
 
 def _err(text: str, firmware: int = 3):

@@ -1,6 +1,11 @@
 """Entry point: python -m drone.main --config config/simulation.yaml"""
 from __future__ import annotations
-import argparse, asyncio, logging, os
+
+import argparse
+import asyncio
+import logging
+import os
+
 import uvicorn
 
 log = logging.getLogger("drone.main")
@@ -41,7 +46,7 @@ def main():
                     log.warning("camera warm-up skipped: %s", e)
 
             asyncio.create_task(warm_camera())
-        if a.no_api: 
+        if a.no_api:
             while True: await asyncio.sleep(3600)
         srv = uvicorn.Server(uvicorn.Config(api, host=cfg.api.host, port=cfg.api.port, log_level="info"))
         try:

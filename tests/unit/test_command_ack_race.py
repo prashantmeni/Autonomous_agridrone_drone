@@ -21,10 +21,6 @@ from drone.mavlink import parameters as P  # noqa: E402
 class FastMaster:
     """Answers synchronously, inside the send call, like a real FC would."""
 
-    def __init__(self, master_hook_owner=None):
-        self.message_hooks = []
-        self.sends = []
-
     class _Mav:
         def __init__(self, owner):
             self.owner = owner

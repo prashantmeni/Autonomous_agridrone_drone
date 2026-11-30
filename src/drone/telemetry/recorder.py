@@ -1,7 +1,10 @@
 """JSONL telemetry recorder (rotation by size)."""
 from __future__ import annotations
-import json, time
+
+import json
+import time
 from pathlib import Path
+
 
 class TelemetryRecorder:
     def __init__(self, log_dir: str = "data/logs", max_mb: float = 50.0):

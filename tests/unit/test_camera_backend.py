@@ -349,7 +349,6 @@ def test_picamera2_falls_back_to_a_usb_webcam(monkeypatch):
 
 def test_candidate_devices_skip_isp_and_codec_nodes(tmp_path, monkeypatch):
     """Only real capture sources are probed; pipeline stages stall on open."""
-    import drone.perception.stream as stream_mod
 
     # Build a fake /sys/class/video4linux plus /dev/video* listing.
     sysroot = tmp_path / "video4linux"

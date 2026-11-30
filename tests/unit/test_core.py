@@ -1,10 +1,12 @@
-from drone.autonomy.geofence import point_in_polygon, Geofence
-from drone.navigation.coordinate_transform import haversine_m, polygon_area_m2
-from drone.autonomy.waypoint_manager import validate_mission
-from drone.safety.flight_safety import battery_status
-from drone.perception.obstacle_detection import ObstacleDetector
-from drone.core.state import FlightStateMachine, FlightState
 import pytest
+
+from drone.autonomy.geofence import Geofence, point_in_polygon
+from drone.autonomy.waypoint_manager import validate_mission
+from drone.core.state import FlightState, FlightStateMachine
+from drone.navigation.coordinate_transform import haversine_m, polygon_area_m2
+from drone.perception.obstacle_detection import ObstacleDetector
+from drone.safety.flight_safety import battery_status
+
 
 def test_geofence():
     poly = [(0,0),(0,1),(1,1),(1,0)]

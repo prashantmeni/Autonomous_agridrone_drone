@@ -1,6 +1,9 @@
 """Broadcast hub for WebSocket telemetry."""
 from __future__ import annotations
+
 import asyncio
+
+
 class Publisher:
     def __init__(self): self._queues: set[asyncio.Queue] = set()
     def subscribe(self) -> asyncio.Queue:

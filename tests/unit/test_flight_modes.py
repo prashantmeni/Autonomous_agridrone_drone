@@ -79,7 +79,6 @@ def make_app(armed=True, alt=25.0, rules=None, refuse_mode=False):
         pass
 
     conn = Conn()
-    real_mav = conn.master.mav
 
     def refuse():
         if refuse_mode:

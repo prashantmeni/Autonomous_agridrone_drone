@@ -1,5 +1,6 @@
 """Hardware gates: skipped unless --hardware."""
 import pytest
+
 pytestmark = pytest.mark.hardware
 def test_pixhawk_present():
     import os

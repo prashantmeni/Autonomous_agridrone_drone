@@ -1,6 +1,9 @@
 """SQLite metadata store (missions, boundaries, detections, events). High-rate telemetry goes to JSONL."""
 from __future__ import annotations
-import sqlite3, json, time
+
+import json
+import sqlite3
+import time
 from pathlib import Path
 
 SCHEMA = """

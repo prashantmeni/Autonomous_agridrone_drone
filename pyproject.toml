@@ -41,6 +41,19 @@ where = ["src"]
 [tool.ruff]
 target-version = "py311"
 line-length = 100
+exclude = ["dashboard", ".venv", "build", "dist", "node_modules"]
+
+[tool.ruff.lint]
+# Keep lint meaningful but not overwhelming: correctness (E/F), whitespace (W),
+# and import ordering (I). Stylistic length is handled by the formatter below.
+select = ["E", "F", "W", "I"]
+# E501: line length is enforced by the formatter, not lint.
+# E701/E702: the codebase deliberately uses compact `if x: y` one-liners.
+ignore = ["E501", "E701", "E702"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests adjust sys.path before importing the package, which trips E402.
+"tests/**" = ["E402"]
 
 [tool.mypy]
 python_version = "3.11"

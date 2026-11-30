@@ -1,6 +1,7 @@
 """Failsafe evaluator: battery / link / GPS -> recommended action. PX4 remains authoritative."""
 from __future__ import annotations
 
+
 def evaluate_failsafe(snap, cfg) -> dict:
     actions: list[str] = []
     rem = snap.battery_remaining_pct if snap.battery_remaining_pct is not None else -1

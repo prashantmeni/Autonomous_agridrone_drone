@@ -1,6 +1,9 @@
 """Area/perimeter on equirectangular projection."""
 from __future__ import annotations
+
 import math
+
+
 def area_m2(poly):
     if len(poly) < 3: return 0.0
     lat0 = sum(p[0] for p in poly)/len(poly)

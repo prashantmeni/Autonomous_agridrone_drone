@@ -1,6 +1,10 @@
 """Watchdog runner: polls safety.watchdog.check, logs, never commands aircraft."""
 from __future__ import annotations
-import asyncio, logging
+
+import asyncio
+import logging
+
+
 async def run(app, interval_s: float = 5.0):
     from .watchdog import check
     log = logging.getLogger("drone.watchdog")

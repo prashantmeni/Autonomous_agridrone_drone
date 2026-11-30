@@ -1,6 +1,8 @@
 """Precision landing controller (sensor-agnostic). Vision loss aborts, never continues silently."""
 from __future__ import annotations
+
 import time
+
 
 class LandingController:
     def __init__(self, max_descent: float = 0.8, lost_timeout_s: float = 2.0):

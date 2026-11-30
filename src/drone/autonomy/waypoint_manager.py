@@ -1,6 +1,7 @@
 """Mission validation: altitude/speed/geofence/mandatory fields."""
 from __future__ import annotations
 
+
 def validate_mission(body: dict, max_alt: float, max_speed: float) -> tuple[bool, list[str]]:
     errs: list[str] = []
     if not isinstance(body, dict): return False, ["mission must be an object"]
