@@ -5,10 +5,10 @@
 
 # Inference backend. Has a cp313 manylinux aarch64 wheel, so it works on
 # Raspberry Pi OS with Python 3.13.
-onnxruntime>=1.17
+onnxruntime>=1.32.0
 
 # Image I/O and camera capture.
-opencv-python>=4.8
+opencv-python>=5.1.0.95
 
 # Array maths.
 numpy>=1.24
